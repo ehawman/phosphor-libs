@@ -295,13 +295,7 @@ QStringList AnimationShaderRegistry::performScan(const QStringList& directoriesI
             }
             if (!e.vertexShaderPath.isEmpty()) {
                 e.vertexShaderPath = effectDir + QLatin1Char('/') + e.vertexShaderPath;
-                desiredWatches.append(e.vertexShaderPath);
-            }
-            if (!e.kwinFragmentShaderPath.isEmpty()) {
-                e.kwinFragmentShaderPath = effectDir + QLatin1Char('/') + e.kwinFragmentShaderPath;
-                desiredWatches.append(e.kwinFragmentShaderPath);
-            }
-            if (!e.previewPath.isEmpty()) {
+            if (!e.previewPath.isEmpty())
                 e.previewPath = effectDir + QLatin1Char('/') + e.previewPath;
             }
 
