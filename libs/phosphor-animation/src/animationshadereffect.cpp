@@ -50,6 +50,53 @@ QJsonObject AnimationShaderEffect::toJson() const
         if (clampedPadding > 0.0)
             obj.insert(QLatin1String("boundsPadding"), clampedPadding);
     }
+    // Emit boundsExtent only when it diverges from the Anchor default —
+    // keeps authored metadata.json terse for the common fragment-shader
+    // case. Round-trip stability mirrors boundsPadding's pattern above:
+    // an unknown / typo value falls back to Anchor on read, and toJson
+    // omits the field rather than emitting an explicit "anchor" string.
+    if (boundsExtent == BoundsExtent::Parent)
+        obj.insert(QLatin1String("boundsExtent"), QLatin1String("parent"));
+    if (isMultipass)
+        obj.insert(QLatin1String("multipass"), true);
+    if (!bufferShaderPaths.isEmpty()) {
+        QJsonArray arr;
+        for (const auto& p : bufferShaderPaths)
+            arr.append(p);
+        obj.insert(QLatin1String("bufferShaders"), arr);
+    }
+    if (useWallpaper)
+        obj.insert(QLatin1String("wallpaper"), true);
+    if (bufferFeedback)
+        obj.insert(QLatin1String("bufferFeedback"), true);
+    // qFuzzyCompare-against-default idiom: emit `bufferScale` only when
+    // it diverges from the 1.0 default. The `+ 1.0` shift is the
+    // standard Qt workaround for `qFuzzyCompare`'s zero-input
+    // pathology — `qFuzzyCompare(0.0, 0.0)` returns true but
+    // `qFuzzyCompare(1e-30, 0.0)` returns false. Comparing
+    // `bufferScale + 1.0` against `2.0` keeps both operands away from
+    // zero so the relative-tolerance check works for `bufferScale`
+    // values like 0.125 too.
+    if (!qFuzzyCompare(bufferScale + 1.0, 2.0))
+        obj.insert(QLatin1String("bufferScale"), bufferScale);
+    if (!bufferWrap.isEmpty())
+        obj.insert(QLatin1String("bufferWrap"), bufferWrap);
+    if (!bufferWraps.isEmpty()) {
+        QJsonArray arr;
+        for (const auto& w : bufferWraps)
+            arr.append(w);
+        obj.insert(QLatin1String("bufferWraps"), arr);
+    }
+    if (!bufferFilter.isEmpty())
+        obj.insert(QLatin1String("bufferFilter"), bufferFilter);
+    if (!bufferFilters.isEmpty()) {
+        QJsonArray arr;
+        for (const auto& f : bufferFilters)
+            arr.append(f);
+        obj.insert(QLatin1String("bufferFilters"), arr);
+    }
+    if (useDepthBuffer)
+        obj.insert(QLatin1String("depthBuffer"), true);
 
     if (!parameters.isEmpty()) {
         QJsonArray params;
@@ -151,6 +198,14 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
     // Upper cap shared with surfaceanimator's runtime clamp via the
     // `kMaxBoundsPadding` constant — see its rationale on the struct.
     e.boundsPadding = qBound(0.0, obj.value(QLatin1String("boundsPadding")).toDouble(0.0), kMaxBoundsPadding);
+
+    // boundsExtent: "anchor" (default) or "parent". Unknown / missing /
+    // typo'd values silently fall back to Anchor — matches the lenient
+    // round-trip semantics elsewhere in this struct (no hard error on a
+    // malformed value, but the value the runtime sees is always one of
+    // the two declared variants).
+    if (obj.value(QLatin1String("boundsExtent")).toString().compare(QLatin1String("parent"), Qt::CaseInsensitive) == 0)
+        e.boundsExtent = BoundsExtent::Parent;
 
     const QJsonArray params = obj.value(QLatin1String("parameters")).toArray();
     e.parameters.reserve(params.size());
@@ -254,6 +309,8 @@ bool AnimationShaderEffect::operator==(const AnimationShaderEffect& other) const
     if (previewPath != other.previewPath)
         return false;
     if (!qFuzzyCompare(boundsPadding + 1.0, other.boundsPadding + 1.0))
+        return false;
+    if (boundsExtent != other.boundsExtent)
         return false;
     if (isMultipass != other.isMultipass || useWallpaper != other.useWallpaper || bufferFeedback != other.bufferFeedback
         || useDepthBuffer != other.useDepthBuffer)
