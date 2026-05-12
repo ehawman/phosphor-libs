@@ -1280,18 +1280,41 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     node->setTimeDelta(static_cast<float>(m_iTimeDelta));
     node->setFrame(m_iFrame);
     node->setIsReversed(m_isReversed);
-    // Use logical pixels for iResolution (shader params depend on consistent
-    // resolution; DPR mismatch handled by bilinear upscaling in the image
-    // pass). Read from `m_iResolution` so the public Q_PROPERTY setter
-    // actually drives the GPU value: previously this read width()/height()
-    // directly, which made `setIResolution` a no-op — the setter wrote the
-    // member, emitted the change signal, but the value never reached the
-    // node. `geometryChange` and `componentComplete` keep `m_iResolution`
-    // tracking the QQuickItem geometry by default, so unchanged callers
-    // see identical behaviour; an explicit override via the setter now
-    // actually takes effect (until the next geometry event clobbers it,
-    // matching the documented "current size for shaders" semantic).
-    node->setResolution(static_cast<float>(m_iResolution.width()), static_cast<float>(m_iResolution.height()));
+    // iResolution unit semantics — controlled by the installed uniform
+    // extension's `requiresPhysicalResolution()`:
+    //
+    //   * physical (default, overlay path): DPR-scaled so the value
+    //     matches `gl_FragCoord` — which is the viewport coordinate of
+    //     the rasterised fragment. QtQuick's QRhi viewport is set in
+    //     physical pixels (item.size * DPR), so `gl_FragCoord` ranges
+    //     0..viewport.size in physical pixels too. Zone-overlay
+    //     fragment shaders that compute SDF masks via
+    //     `gl_FragCoord / iResolution` need both operands in physical
+    //     pixels; setting iResolution in logical pixels at DPR > 1
+    //     caused the rounded-rect mask to cover only the logical-sized
+    //     region of the physical-sized surface (transparent edge
+    //     stripe).
+    //
+    //   * logical (animation path): the AnimationUniformExtension
+    //     reports `requiresPhysicalResolution() == false`. Animation
+    //     shaders use the vertex-stage `vTexCoord` (auto-interpolated
+    //     0..1 over the rasterised quad regardless of DPR) and pair
+    //     `iResolution` with logical-pixel companions (`iAnchorSize`,
+    //     `iAnchorPosInFbo`, `iSurfaceScreenPos`) for UV / clip-space
+    //     ratios. Scaling iResolution by DPR there would mismatch
+    //     units across the UBO and shrink rendered output by 1/DPR
+    //     (fly-in) or shift the anchor UV remap (broken-glass, morph).
+    //
+    // `m_iResolution` itself stays in logical units (Q_PROPERTY
+    // semantics — QML callers expect the same units they bound it
+    // from). Only the GPU-bound value is conditionally multiplied.
+    qreal dpr = 1.0;
+    const bool needsPhysical = !m_uniformExtension || m_uniformExtension->requiresPhysicalResolution();
+    if (needsPhysical && window() && window()->screen()) {
+        dpr = window()->effectiveDevicePixelRatio();
+    }
+    node->setResolution(static_cast<float>(m_iResolution.width() * dpr),
+                        static_cast<float>(m_iResolution.height() * dpr));
     node->setMousePosition(m_iMouse);
 
     // ── Custom parameters (indexed API) ──────────────────────────────
