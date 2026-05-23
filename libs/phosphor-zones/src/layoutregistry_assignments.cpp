@@ -448,53 +448,13 @@ AssignmentEntry::Mode LayoutRegistry::modeForScreen(const QString& screenId, int
 QString LayoutRegistry::snappingLayoutForScreen(const QString& screenId, int virtualDesktop,
                                                 const QString& activity) const
 {
-    // Per-field cascade: accept the first entry whose snap field is set.
-    // Cannot route through `assignmentEntryForScreen` because its visitor
-    // rejects entries whose `activeLayoutId()` is empty — which happens
-    // for preserve-mode entries shaped like {mode=Snapping, snap="",
-    // tile="cluster"} after a snap-clear that preserved the tile
-    // preference (see setSnappingLayoutPreservingMode). Reading via the
-    // mode-resolved cascade would hide the stored tile field from the
-    // tile-row in the KCM Assignments page and vice versa.
-    auto result = walkCascade(m_assignments, screenId, virtualDesktop, activity,
-                              [](const AssignmentEntry& entry) -> std::optional<QString> {
-                                  if (entry.snappingLayout.isEmpty())
-                                      return std::nullopt;
-                                  return entry.snappingLayout;
-                              });
-    if (result) {
-        return *result;
-    }
-    // Cascade miss — consult the snap-side global default provider
-    // directly. Cannot route through `resolveDefaultAssignmentEntry`
-    // because that helper synthesizes a single mode-resolved entry and
-    // returns Autotile-only state with snap="" when the user has
-    // autotile preferred (and vice versa for the tile reader). This is
-    // a per-field reader: the snap default exists independently of
-    // which mode the cascade winner would render.
-    return m_defaultLayoutIdProvider ? m_defaultLayoutIdProvider() : QString();
+    return assignmentEntryForScreen(screenId, virtualDesktop, activity).snappingLayout;
 }
 
 QString LayoutRegistry::tilingAlgorithmForScreen(const QString& screenId, int virtualDesktop,
                                                  const QString& activity) const
 {
-    // Per-field cascade — see snappingLayoutForScreen above.
-    auto result = walkCascade(m_assignments, screenId, virtualDesktop, activity,
-                              [](const AssignmentEntry& entry) -> std::optional<QString> {
-                                  if (entry.tilingAlgorithm.isEmpty())
-                                      return std::nullopt;
-                                  return entry.tilingAlgorithm;
-                              });
-    if (result) {
-        return *result;
-    }
-    // Symmetric per-field default: consult the autotile-side global
-    // default provider directly so the KCM Tiling Assignments default
-    // row shows the user's configured default autotile algorithm even
-    // when the snapping-preferred provider would steer
-    // `resolveDefaultAssignmentEntry` into a snap-mode entry with an
-    // empty tile field.
-    return m_defaultAutotileAlgorithmProvider ? m_defaultAutotileAlgorithmProvider() : QString();
+    return assignmentEntryForScreen(screenId, virtualDesktop, activity).tilingAlgorithm;
 }
 
 void LayoutRegistry::clearAutotileAssignments()
