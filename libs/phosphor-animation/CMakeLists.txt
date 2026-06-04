@@ -291,9 +291,13 @@ target_include_directories(PhosphorAnimationQml
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
         $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        # Qt 6.10+ qmltyperegistrar emits the generated *_qmltyperegistrations.cpp
-        # #includes by header basename (e.g. <PhosphorMotionAnimation.h>), so the
-        # header subdirectory must be on the path for those includes to resolve.
+        # The generated <module>_qmltyperegistrations.cpp guards each registered
+        # type with `#if __has_include(<PhosphorCurve.h>)` using the BARE header
+        # name, so the header's own directory must be on the include path for the
+        # registration to resolve it. A non-unity build compiles that generated
+        # TU alone (no batch-mate to declare the type), so without this it fails
+        # with "PhosphorAnimation … not declared". PRIVATE — consumers still use
+        # the <PhosphorAnimation/…> spelling via the PUBLIC include dir above.
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorAnimation>
 )
 
@@ -337,8 +341,8 @@ if(PHOSPHOR_ANIMATION_QML_INSTALL)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
             $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
         PRIVATE
-            # See PhosphorAnimationQml: Qt 6.10+ qmltyperegistrar emits generated
-            # #includes by header basename, so the subdir must be on the path.
+            # Same bare-`__has_include(<PhosphorCurve.h>)` resolution as the
+            # PhosphorAnimationQml target above — see the comment there.
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/PhosphorAnimation>
     )
 
