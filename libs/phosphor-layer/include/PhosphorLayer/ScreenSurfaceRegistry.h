@@ -28,9 +28,9 @@ class Surface;
  * Template parameter lets consumers subclass Surface and keep their type
  * through the API:
  * @code
- *     class PhosphorOverlaySurface : public Surface { ... };
- *     ScreenSurfaceRegistry<PhosphorOverlaySurface> reg(factory, screens);
- *     auto* s = reg.surfaceForScreen(myScreen);  // typed as PhosphorOverlaySurface*
+ *     class POverlaySurface : public Surface { ... };
+ *     ScreenSurfaceRegistry<POverlaySurface> reg(factory, screens);
+ *     auto* s = reg.surfaceForScreen(myScreen);  // typed as POverlaySurface*
  * @endcode
  *
  * The registry does NOT listen to screensChanged itself — that is the
