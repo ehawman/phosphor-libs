@@ -1054,11 +1054,10 @@ private Q_SLOTS:
 private:
     void connectSignals();
     bool insertWindow(const QString& windowId, const QString& screenId);
-    // Passive float-state sync after insertWindow() places a window: notify the
-    // daemon it opened floating (matched Float rule / restored saved float), or
-    // clear a stale WTS float when it was placed tiled. Shared by onWindowAdded
-    // and backfillWindows so the two cannot diverge.
-    void emitInsertFloatStateSync(const QString& windowId, const QString& screenId);
+    /// Add @p windowId to @p state at the position dictated by the
+    /// insertion-order setting (End / AfterFocused / AsMaster). Shared by
+    /// insertWindow's new-window path and handoffReceive's cross-engine adopt.
+    void insertWindowByConfigOrder(PhosphorTiles::TilingState* state, const QString& windowId);
     void removeWindow(const QString& windowId);
 
     /// Algorithm lifecycle REMOVE hook + state removal for a tracked window,
