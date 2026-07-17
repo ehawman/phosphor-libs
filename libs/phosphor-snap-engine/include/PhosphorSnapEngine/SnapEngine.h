@@ -12,7 +12,6 @@
 #include <PhosphorEngine/PlacementEngineBase.h>
 #include <PhosphorEngine/ScreenContextTracker.h>
 #include <PhosphorSnapEngine/SnapState.h>
-#include <PhosphorLayoutApi/EdgeGaps.h>
 #include <PhosphorSnapEngine/PlacementDirective.h>
 #include <PhosphorProtocol/NavigationTypes.h>
 #include <PhosphorProtocol/WindowTypes.h>
@@ -894,18 +893,6 @@ private:
     /// context dropped). Keeps single-monitor auto-snap-to-last-zone behaviour while
     /// scoping the live last-used to the acting screen on multi-monitor. Never null.
     const SnapState* lastUsedStateForScreen(const QString& screenId) const;
-
-    struct GapParams
-    {
-        int zonePadding;
-        ::PhosphorLayout::EdgeGaps outerGaps;
-    };
-    // Resolve zone padding + outer gaps for @p screenId, honoring the same
-    // precedence the main geometry pipeline uses (minus the context-rule tier,
-    // which the engine has no registry for): per-screen snapping override (with
-    // virtual->physical fallback) -> @p layout override -> global. An empty
-    // screenId skips the per-screen tier; a null layout skips the layout tier.
-    GapParams resolveGapParams(const QString& screenId, PhosphorZones::Layout* layout) const;
 
     void commitSnapImpl(const QString& windowId, const QStringList& zoneIds, const QString& screenId,
                         PhosphorEngine::SnapIntent intent, int virtualDesktop = 0);

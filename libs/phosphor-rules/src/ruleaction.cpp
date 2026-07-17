@@ -100,7 +100,7 @@ bool hasHexColorOrAccent(const QJsonObject& params, QLatin1StringView key)
 constexpr double kMaxGap = 500.0;
 // Zone-overlay border dimensions have their own bounds mirroring the global
 // `Snapping.Zones.Border` config ranges (width 0-10, radius 0-50) — the overlay
-// radius goes wider than the per-window `kMaxBorderRadius` (20).
+// radius goes wider than the per-window `MaxBorderRadius` (20).
 constexpr double kMaxOverlayBorderRadius = 50.0;
 // Autotile parameter bounds (display units), mirroring the AutotileDefaults
 // clamps the engine applies on consumption. These only reject grossly malformed
@@ -855,7 +855,7 @@ void ActionRegistry::registerBuiltins()
         .slotFor = constantSlot(ActionSlot::OverlayBorderWidth),
         .validate =
             [](const QJsonObject& p) {
-                return hasNumberInRange(p, ActionParam::Value, kMaxBorderWidth);
+                return hasNumberInRange(p, ActionParam::Value, MaxBorderWidth);
             },
         .terminal = false,
         .allowedKeys = {QString(ActionParam::Value)},
@@ -863,7 +863,7 @@ void ActionRegistry::registerBuiltins()
         .params = {P{.key = QString(ActionParam::Value),
                      .kind = QStringLiteral("number"),
                      .min = 0.0,
-                     .max = kMaxBorderWidth,
+                     .max = MaxBorderWidth,
                      .defaultDisplay = 2.0}},
         .category = QStringLiteral("overlay"),
         .displayOrder = 7,
