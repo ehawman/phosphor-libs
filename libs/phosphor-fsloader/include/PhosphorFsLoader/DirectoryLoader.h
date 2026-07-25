@@ -130,6 +130,10 @@ public:
     /// written or deleted a file in a watched directory and must read
     /// the loaded state back before it returns: the debounce would
     /// otherwise answer that read with the pre-write state.
+    ///
+    /// GUI-thread only, like every other mutating call on this class.
+    /// `entriesChanged` is emitted on the caller's stack, so the sink's
+    /// commit step and every consumer slot run before this returns.
     void rescanNow();
 
     /// Count of entries currently tracked by the loader.
@@ -193,11 +197,8 @@ Q_SIGNALS:
     /// Fired after every rescan — regardless of whether the discovered
     /// entry set or any underlying payload actually changed. Rescans
     /// driven by the watcher or `requestRescan()` are coalesced by the
-    /// 50 ms debounce first. `rescanNow()` bypasses that and fires this on
-    /// the caller's stack, and so does the initial scan inside
-    /// `loadFromDirectory[ies]` — which is why a consumer has to wire its
-    /// slots BEFORE it registers directories, not after. (An empty directory
-    /// list runs no scan and emits nothing; see `loadFromDirectories`.)
+    /// 50 ms debounce first; `rescanNow()` bypasses that and fires this
+    /// on the caller's stack.
     ///
     /// This is **deliberately** a "rescan completed" signal rather than
     /// a "content changed" signal — the loader has no visibility into

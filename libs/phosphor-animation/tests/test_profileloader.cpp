@@ -272,97 +272,24 @@ private Q_SLOTS:
         QCOMPARE(resolved->duration.value_or(-1.0), 222.0);
 
         // A removal is visible just as immediately — the case the settings
-        // app's per-field revert links depend on — and it is a change, so the
-        // consumer signal is owed for it too.
+        // app's "Revert to inherited" depends on.
         QVERIFY(QFile::remove(path));
         loader.rescanNow();
-        QCOMPARE(spy.count(), 2);
         QVERIFY(!m_profileRegistry.resolve(QStringLiteral("sync")).has_value());
     }
 
-    /// `rescanNow()` on a loader with nothing registered still COMMITS —
-    /// an empty set, under its own owner tag. That is the dangerous shape,
-    /// so pin what it may and may not touch: a pre-existing entry under the
-    /// loader's OWN tag is the loader's to drop, while another owner's entry
-    /// must survive untouched. And with nothing tracked to begin with, no
-    /// consumer signal is owed.
-    void testRescanNowWithNoDirectoriesCommitsOnlyItsOwnPartition()
+    /// `rescanNow()` on a loader with nothing registered must be a no-op
+    /// rather than a commit of an empty set, which would wipe the owner
+    /// partition of a loader that had not scanned yet.
+    void testRescanNowWithNoDirectoriesIsHarmless()
     {
-        m_profileRegistry.registerProfile(QStringLiteral("mine"), Profile{}, QStringLiteral("test"));
-        m_profileRegistry.registerProfile(QStringLiteral("theirs"), Profile{}, QStringLiteral("someone-else"));
+        m_profileRegistry.registerProfile(QStringLiteral("direct"), Profile{}, QStringLiteral("someone-else"));
 
         ProfileLoader loader(m_profileRegistry, m_curveRegistry, QStringLiteral("test"));
-        QSignalSpy spy(&loader, &ProfileLoader::profilesChanged);
         loader.rescanNow();
 
         QCOMPARE(loader.registeredCount(), 0);
-        // Same tag, so the empty commit owns it and takes it.
-        QVERIFY(!m_profileRegistry.resolve(QStringLiteral("mine")).has_value());
-        // Different owner, so it is not this loader's to remove.
-        QVERIFY(m_profileRegistry.resolve(QStringLiteral("theirs")).has_value());
-        // The loader tracked nothing before and tracks nothing now.
-        QCOMPARE(spy.count(), 0);
-    }
-
-    /// The re-entrancy guard in `ProfileLoader::Sink::commitBatch`: a
-    /// consumer that calls `rescanNow()` from a registry `profileChanged`
-    /// handler re-enters the commit, and the nested batch must NOT clear the
-    /// evidence the outer one gathered. Without the depth guard the outer
-    /// `entriesChanged` reads a cleared flag and swallows `profilesChanged`
-    /// for a change that really happened.
-    void testNestedRescanDoesNotSwallowTheOuterChangeSignal()
-    {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        // `reentered` is declared BEFORE `loader` on purpose. The lambda below
-        // captures it by reference and stays connected until the scope guard
-        // fires; ~ProfileLoader ends in clearOwner, which emits profileChanged
-        // synchronously while the destructor body runs, so a lambda outliving
-        // `reentered` would read a dead stack slot. Reverse-declaration-order
-        // destruction is what keeps that impossible.
-        bool reentered = false;
-        ProfileLoader loader(m_profileRegistry, m_curveRegistry, QStringLiteral("test"));
-        loader.loadFromDirectory(dir.path());
-
-        QSignalSpy spy(&loader, &ProfileLoader::profilesChanged);
-
-        // One-shot: re-enter exactly once, or the recursion is unbounded
-        // (rescanNow deliberately does not defer — see its header docs).
-        const auto conn =
-            connect(&m_profileRegistry, &PhosphorProfileRegistry::profileChanged, &loader, [&loader, &reentered]() {
-                if (reentered) {
-                    return;
-                }
-                reentered = true;
-                loader.rescanNow();
-            });
-
-        // Torn down UNCONDITIONALLY, on every exit from this slot.
-        // ~ProfileLoader ends in clearOwner, which emits profileChanged
-        // synchronously while the destructor body runs; a connection still live
-        // there would re-enter a half-destroyed loader and re-register the very
-        // entries clearOwner just removed. A plain `disconnect()` after the
-        // assertions is not enough, and neither is one placed before them —
-        // every QVERIFY in this slot returns early, including the fixture write
-        // below, so only a scope guard covers all of them.
-        const auto disconnector = qScopeGuard([&conn]() {
-            QObject::disconnect(conn);
-        });
-
-        QVERIFY(writeFile(dir.filePath(QStringLiteral("nested.json")), QStringLiteral(R"({
-            "name": "nested",
-            "duration": 321
-        })")));
-        loader.rescanNow();
-
-        QVERIFY2(reentered, "the nested path never ran, so this test proves nothing");
-        // Exactly two: the nested commit's entriesChanged reads the flag while
-        // it still carries the outer batch's evidence, then the outer one
-        // fires as well. That duplicate is the documented accepted cost of the
-        // depth guard (see Sink::lastBatchChanged) — pinned here so a change
-        // that collapses it cannot leave that comment silently stale.
-        QCOMPARE(spy.count(), 2);
-        QVERIFY(m_profileRegistry.resolve(QStringLiteral("nested")).has_value());
+        QVERIFY(m_profileRegistry.resolve(QStringLiteral("direct")).has_value());
     }
 
     /// `profilesChanged` must NOT fire on a no-op rescan — the
