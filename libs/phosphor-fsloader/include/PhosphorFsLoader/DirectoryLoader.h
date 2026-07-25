@@ -103,8 +103,8 @@ public:
      * `RegistrationOrder::LowestPriorityFirst` (the default) takes input
      * in `[sys-lowest, ..., sys-highest, user]` order — the shape a
      * consumer gets from `std::reverse(locateAll(...))` plus a user-dir
-     * append. Passing
-     * `HighestPriorityFirst` lets callers feed `locateAll`'s natural
+     * append. Passing `HighestPriorityFirst` lets callers feed
+     * `locateAll`'s natural
      * output (with the user dir prepended) directly without their own
      * pre-reverse — the base normalises before the strategy runs, so
      * higher-priority entries always override on key collision.
@@ -131,8 +131,8 @@ public:
     /// the loaded state back before it returns: the debounce would
     /// otherwise answer that read with the pre-write state.
     ///
-    /// GUI-thread only, like every other mutating call on this class —
-    /// debug-asserted in `WatchedDirectorySet`, not enforced in release.
+    /// GUI-thread only, like every other non-test mutating call on this
+    /// class — debug-asserted in `WatchedDirectorySet`, not in release.
     /// `entriesChanged` is emitted on the caller's stack, so the sink's
     /// commit step and every DIRECTLY connected consumer slot run before
     /// this returns (a queued connection still runs later).
@@ -156,32 +156,11 @@ public:
     /// `DirectoryLoader::kMaxFileBytes`.
     static constexpr qint64 kMaxFileBytes = kMaxJsonFileBytes;
 
-    /// Hard cap on files CONSIDERED per rescan (summed across every
-    /// registered directory), not on the entries that survive to
-    /// registration — a file that fails to parse or loses a duplicate check
-    /// has still been read. A file skipped for exceeding `kMaxFileBytes` is
-    /// charged too: the stat is real work, and charging for it is the
-    /// adversarially safer choice. At 10k files a rescan has already burned
-    /// the 50 ms debounce budget many times over.
-    ///
-    /// What this does NOT bound is the `entryList` call that materialises
-    /// and sorts every `*.json` name in a directory before the loop starts.
-    /// That enumeration is kept small by `WatchedDirectorySet`'s
-    /// forbidden-root check (no `$HOME`, no `/`) plus caller path
-    /// discipline, not by this cap.
-    ///
-    /// Note the cost of a trip: keys registered on a previous scan that this
-    /// one never reached are reported to the sink as `removedKeys`, so a
-    /// trip unregisters entries that still exist on disk. At 10k that is
-    /// theoretical, but it is why the cap sits far above any real corpus.
-    /// NOTE this now bounds real kernel watches, not just parses: a file this
-    /// scan REFUSES is added to the per-file watch list (so repairing it in
-    /// place wakes the loader), and a refused file exists, so it takes an
-    /// inotify watch. 10,000 unparseable `*.json` in one directory therefore
-    /// holds 10,000 watches — above the 8192 `fs.inotify.max_user_watches`
-    /// default several distributions still ship, which would starve every other
-    /// QFileSystemWatcher in the process. `PluginLoader` sets its own cap an
-    /// order of magnitude lower for exactly this reason.
+    /// Hard cap on FILES parsed per rescan (summed across every registered
+    /// directory), not on the entries that survive to registration — a file
+    /// that fails to parse or loses a duplicate check has still been read.
+    /// At 10k files a rescan has already burned the 50 ms debounce budget
+    /// many times over.
     static constexpr int kMaxEntries = 10'000;
 
     /// Test-only: override the debounce interval (default 50 ms).
@@ -207,7 +186,8 @@ Q_SIGNALS:
     /// 50 ms debounce first. `rescanNow()` bypasses that and fires this on
     /// the caller's stack, and so does the initial scan inside
     /// `loadFromDirectory[ies]` — which is why a consumer has to wire its
-    /// slots BEFORE it registers directories, not after.
+    /// slots BEFORE it registers directories, not after. (An empty directory
+    /// list runs no scan and emits nothing; see `loadFromDirectories`.)
     ///
     /// This is **deliberately** a "rescan completed" signal rather than
     /// a "content changed" signal — the loader has no visibility into
