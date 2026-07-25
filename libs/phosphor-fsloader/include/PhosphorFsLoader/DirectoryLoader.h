@@ -130,21 +130,6 @@ public:
     /// written or deleted a file in a watched directory and must read
     /// the loaded state back before it returns: the debounce would
     /// otherwise answer that read with the pre-write state.
-    ///
-    /// GUI-thread only, like every other non-test mutating call on this class,
-    /// and refused off-thread in EVERY build: `WatchedDirectorySet::rescanNow`
-    /// asserts in debug and, in release, warns and returns without rescanning
-    /// rather than corrupting its entry map from a worker thread. A refused
-    /// call is therefore a silent no-op to this method's caller, which returns
-    /// void — so an off-thread caller sees nothing happen, by design.
-    /// `entriesChanged` is emitted on the caller's stack, so the sink's
-    /// commit step and every DIRECTLY connected consumer slot run before
-    /// this returns (a queued connection still runs later).
-    ///
-    /// Unlike `requestRescan`, this does not defer when a scan is already
-    /// running: calling it from an `entriesChanged` slot re-enters the
-    /// scan, and nothing bounds that recursion. The caller owns
-    /// termination.
     void rescanNow();
 
     /// Count of entries currently tracked by the loader.

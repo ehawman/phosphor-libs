@@ -67,25 +67,6 @@ public:
     /// profile file can read the registry back in the same call. The
     /// debounced `requestRescan` would answer that read with the
     /// pre-write state.
-    ///
-    /// GUI-thread only, like the rest of this class. Whatever the rescan
-    /// emits, it emits on the CALLER's stack, so a caller that is
-    /// mid-mutation fans out into every directly-connected listener before
-    /// this returns.
-    ///
-    /// Two independent predicates decide what that is. `profilesChanged`
-    /// fires when THIS loader's tracked set or a parsed Profile value
-    /// changed. Separately, the registry emits a per-path `profileChanged`
-    /// for each entry ITS diff moved, plus at most one `ownerReloaded` —
-    /// and neither when that diff is empty, i.e. when the batch neither
-    /// adds nor removes anything this loader owns. The two can each fire
-    /// without the other.
-    ///
-    /// Unlike `requestRescan`, this does NOT defer when a scan is already
-    /// running, and nothing bounds the recursion: calling it from one of
-    /// those handlers re-enters the scan, and a handler that calls it
-    /// unconditionally recurses for as long as each scan keeps finding a
-    /// change. The caller owns termination.
     void rescanNow();
     int registeredCount() const;
 
