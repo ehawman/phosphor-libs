@@ -36,15 +36,15 @@ namespace PhosphorTiles {
 
 // Hard cap on scripts REGISTERED per rescan, summed across every
 // registered directory. Same magnitude as DirectoryLoader::kMaxEntries and
-// MetadataPackScanStrategy::kDefaultMaxEntries. Those two count entries
-// CONSIDERED, because counting registrations lets a spray of files that each
-// parse and then register nothing slip past the guard entirely. This counter
-// is allowed to count registrations only because the considered-count is
-// already bounded upstream: `validatedLuauFiles` caps files considered per
-// directory at MaxWatchedFilesPerDir, so the total work a spray can buy is
-// 100 x N_dirs regardless of how many of those files survive. Typical script
-// counts are single digits; 10k is purely a DoS guard. Defined in the header
-// (test-visible) like MaxWatchedFilesPerDir; qualified at the use sites.
+// MetadataPackScanStrategy::kDefaultMaxEntries, but deliberately NOT the
+// same quantity: those two count files/subdirs considered, because counting
+// registrations let a spray of files that each parse and then register
+// nothing slip past the guard entirely. That hole does not exist here —
+// MaxWatchedFilesPerDir above bounds enumeration per directory
+// independently, so the work a rejected file can cost is already capped at
+// 100 x N_dirs before this counter is consulted. Typical script counts are
+// single digits; 10k is purely a DoS guard.
+static constexpr int kMaxScripts = 10'000;
 
 /// Scan strategy backing the loader's `WatchedDirectorySet`. Forwards
 /// the base's registered directory list verbatim. The list is kept up

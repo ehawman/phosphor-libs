@@ -53,17 +53,10 @@ public:
 
     void setMaxEntries(int cap)
     {
-        // Asserted, then defaulted — the same shape as
-        // MetadataPackScanStrategy::setMaxEntries, for the same reason.
-        // Clamping a negative cap to zero would not make it safe: `filesConsidered
-        // >= m_maxEntries` is int-to-int here, so a negative cap trips on the
-        // first file and mass-unregisters every tracked key. Falling back to the
-        // default costs the caller its setting instead of costing the registry
-        // its contents. Zero is a different case and IS honoured: "admit
-        // nothing" is a coherent thing to ask for, where "admit fewer than
-        // nothing" is a caller bug.
-        Q_ASSERT_X(cap >= 0, "DirectoryLoader::JsonScanStrategy::setMaxEntries", "cap must be non-negative");
-        m_maxEntries = cap >= 0 ? cap : DirectoryLoader::kMaxEntries;
+        // Clamped like MetadataPackScanStrategy::setMaxEntries: a negative cap
+        // would trip on the first file of every scan, which mass-unregisters
+        // every previously tracked key.
+        m_maxEntries = std::max(0, cap);
     }
 
 private:

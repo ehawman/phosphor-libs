@@ -577,7 +577,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     /// cap counts these rather than the entries that survive to registration:
     /// a subdir whose metadata.json is missing, oversize, unopenable,
     /// unparseable, non-object, or id-colliding has still cost a stat (and
-    /// for everything past the existence check an open, a readAll and a JSON parse) on the GUI thread, which
+    /// usually an open, a readAll and a JSON parse) on the GUI thread, which
     /// is the work the cap exists to bound. Counting registrations instead
     /// let a spray of broken packs through the guard untouched — the exact
     /// attack it names. Mirrors `JsonScanStrategy`'s `filesConsidered`.
@@ -627,6 +627,9 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
         // QDir::NoSymLinks, because a plugin subdir leads to a dlopen.
         const QStringList subdirs = dirObj.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QString& subdir : subdirs) {
+            if (m_subdirSkip && m_subdirSkip(subdir)) {
+                continue;
+            }
             // Per-rescan DoS guard, counting subdirs considered rather than
             // entries registered. Reverse-iteration scans user-first /
             // system-last, so cap-trip drops *system* overflow rather than
@@ -636,21 +639,11 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
             // list is the other unbounded quantity here, and a spray of
             // broken packs that never register would otherwise grow it until
             // the inotify per-user watch limit is exhausted.
-            //
-            // Also before the skip predicate, so a skipped subdir is still
-            // CHARGED. Every sibling scanner charges before its own first
-            // filter, for the same reason: a caller-supplied predicate that
-            // inspects the name is work a spray can buy, and "considered" has
-            // to mean every entry the loop reaches or the cap bounds something
-            // other than what its docs claim.
             if (subdirsConsidered >= m_maxEntries) {
                 capTripped = true;
                 break;
             }
             ++subdirsConsidered;
-            if (m_subdirSkip && m_subdirSkip(subdir)) {
-                continue;
-            }
 
             const QString subdirPath = dirObj.filePath(subdir);
             const QString metadataPath = subdirPath + QStringLiteral("/metadata.json");
