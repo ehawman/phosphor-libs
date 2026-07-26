@@ -6,7 +6,6 @@
 #include <PhosphorShaders/ShaderParamPreamble.h>
 #include "shaderutils.h"
 
-#include <PhosphorFsLoader/DirectoryLoader.h>
 #include <PhosphorFsLoader/PackPathGuard.h>
 #include <PhosphorFsLoader/SchemaValidator.h>
 
@@ -108,19 +107,19 @@ namespace {
 /// existence checks rather than here.
 QString resolveWithinPack(const QDir& dir, const QString& declaredName)
 {
-    if (declaredName.isEmpty()) {
-        return {};
-    }
-    const QString candidate = dir.filePath(declaredName);
-    const QString packRoot = QDir::cleanPath(dir.absolutePath());
-    const QString resolved = QDir::cleanPath(QDir(dir).absoluteFilePath(declaredName));
-    if (resolved != packRoot && !resolved.startsWith(packRoot + QLatin1Char('/'))) {
+    // Delegates to the shared guard rather than hand-rolling a fifth copy: a
+    // lexical-only check (which this was) misses a symlink inside the pack
+    // pointing out of it, and mixing canonical with lexical fails open.
+    // `Reject` because these are paths a PACK FILE declares — a pack ships its
+    // own assets, so an absolute path can only be a mistake or an escape.
+    const auto resolved = PhosphorFsLoader::resolveWithinDirectory(declaredName, dir.absolutePath(),
+                                                                   PhosphorFsLoader::AbsolutePathPolicy::Reject);
+    if (!resolved) {
         qCWarning(lcShaderRegistry) << "Shader pack declared a path outside its own directory:" << declaredName << "in"
-                                    << packRoot << "— ignoring";
+                                    << dir.absolutePath() << "— ignoring";
         return {};
     }
-    Q_UNUSED(candidate)
-    return resolved;
+    return *resolved;
 }
 
 ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const QJsonObject& root)
@@ -169,18 +168,25 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
     // Multi-pass: one or more buffer pass shaders (A->B->C->D).
     info.isMultipass = root.value(QLatin1String("multipass")).toBool(false);
     const QJsonArray bufferShadersArray = root.value(QLatin1String("bufferShaders")).toArray();
-    if (bufferShadersArray.size() > kMaxBufferPasses) {
-        qCWarning(lcShaderRegistry) << "Shader pack" << info.name << "declares" << bufferShadersArray.size()
-                                    << "buffer shaders; only the first 4 are used";
-    }
     bool bufferShadersDeclared = false;
     if (!bufferShadersArray.isEmpty()) {
         bufferShadersDeclared = true;
-        for (int i = 0; i < qMin(bufferShadersArray.size(), kMaxBufferPasses); ++i) {
+        for (int i = 0; i < qMin(bufferShadersArray.size(), 4); ++i) {
             const QString name = bufferShadersArray.at(i).toString();
             const QString resolved = resolveWithinPack(dir, name);
-            if (!resolved.isEmpty()) {
-                info.bufferShaderPaths.append(resolved);
+            if (resolved.isEmpty()) {
+                // The whole list goes, and multipass with it. These entries are
+                // POSITIONALLY aligned with the per-buffer wrap/filter overrides
+                // read below, so silently compacting one out would shift every
+                // later override onto the wrong buffer and corrupt the A→B→C
+                // chain rather than refuse it. Same contract the animation
+                // registry's equivalent block states.
+                qCWarning(lcShaderRegistry)
+                    << "Shader pack" << info.name << "declared a buffer shader outside its own directory —"
+                    << "dropping the whole bufferShaders list and disabling multipass";
+                info.bufferShaderPaths.clear();
+                info.isMultipass = false;
+                break;
             }
             info.bufferShaderPaths.append(resolved);
         }
@@ -881,6 +887,125 @@ QVariantMap ShaderRegistry::parameterInfoToVariantMap(const ParameterInfo& param
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// Parameters, Presets & Validation
+// ═══════════════════════════════════════════════════════════════════════════════
+
+QVariantMap ShaderRegistry::presetParams(const QString& shaderId, const QString& presetName) const
+{
+    const ShaderInfo info = shader(shaderId);
+    if (!info.isValid() || !info.presets.contains(presetName)) {
+        return {};
+    }
+    // Validate and fill defaults for any missing parameters
+    return validateAndCoerceParams(shaderId, info.presets.value(presetName));
+}
+
+QStringList ShaderRegistry::shaderPresetNames(const QString& shaderId) const
+{
+    const ShaderInfo info = shader(shaderId);
+    if (!info.isValid()) {
+        return {};
+    }
+    return info.presets.keys();
+}
+
+QVariantList ShaderRegistry::shaderPresetsVariant(const QString& shaderId) const
+{
+    const ShaderInfo info = shader(shaderId);
+    if (!info.isValid()) {
+        return {};
+    }
+    QVariantList result;
+    for (auto it = info.presets.constBegin(); it != info.presets.constEnd(); ++it) {
+        QVariantMap entry;
+        entry[QStringLiteral("name")] = it.key();
+        entry[QStringLiteral("params")] = it.value();
+        result.append(entry);
+    }
+    return result;
+}
+
+bool ShaderRegistry::validateParams(const QString& id, const QVariantMap& params) const
+{
+    const ShaderInfo info = shader(id);
+    if (!info.isValid()) {
+        return false;
+    }
+
+    for (const ParameterInfo& param : info.parameters) {
+        if (params.contains(param.id)) {
+            if (!validateParameterValue(param, params.value(param.id))) {
+                qCWarning(lcShaderRegistry) << "Invalid shader parameter:" << param.id << "for shader:" << id;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool ShaderRegistry::validateParameterValue(const ParameterInfo& param, const QVariant& value) const
+{
+    if (param.type == QLatin1String("float")) {
+        bool ok = false;
+        double v = value.toDouble(&ok);
+        if (!ok)
+            return false;
+        if (param.minValue.isValid() && v < param.minValue.toDouble())
+            return false;
+        if (param.maxValue.isValid() && v > param.maxValue.toDouble())
+            return false;
+    } else if (param.type == QLatin1String("int")) {
+        bool ok = false;
+        int v = value.toInt(&ok);
+        if (!ok)
+            return false;
+        if (param.minValue.isValid() && v < param.minValue.toInt())
+            return false;
+        if (param.maxValue.isValid() && v > param.maxValue.toInt())
+            return false;
+    } else if (param.type == QLatin1String("color")) {
+        QColor c(value.toString());
+        if (!c.isValid())
+            return false;
+    } else if (param.type == QLatin1String("bool")) {
+        if (!value.canConvert<bool>())
+            return false;
+    } else if (param.type == QLatin1String("image")) {
+        if (!value.canConvert<QString>())
+            return false;
+    }
+    return true;
+}
+
+QVariantMap ShaderRegistry::validateAndCoerceParams(const QString& id, const QVariantMap& params) const
+{
+    QVariantMap result;
+    const ShaderInfo info = shader(id);
+    if (!info.isValid()) {
+        return result;
+    }
+
+    for (const ParameterInfo& param : info.parameters) {
+        if (params.contains(param.id) && validateParameterValue(param, params.value(param.id))) {
+            result[param.id] = params.value(param.id);
+        } else {
+            result[param.id] = param.defaultValue;
+        }
+    }
+    return result;
+}
+
+QVariantMap ShaderRegistry::defaultParams(const QString& id) const
+{
+    QVariantMap result;
+    const ShaderInfo info = shader(id);
+    for (const ParameterInfo& param : info.parameters) {
+        result[param.id] = param.defaultValue;
+    }
+    return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // Uniform Translation
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -958,7 +1083,13 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
             if (!imgPath.isEmpty() && QFileInfo(imgPath).isRelative()) {
                 const QDir shaderDir = QFileInfo(info.sourcePath).absoluteDir();
                 const QString resolved = resolveWithinPack(shaderDir, imgPath);
-                if (!resolved.isEmpty() && QFile::exists(resolved)) {
+                if (resolved.isEmpty()) {
+                    // Fail CLOSED. Leaving the original relative string in place
+                    // would hand an unresolved, unvetted path to the consumer,
+                    // which resolves it against its own base — so a refused
+                    // traversal would escape anyway, one layer down.
+                    result[uName] = QString();
+                } else if (QFile::exists(resolved)) {
                     result[uName] = resolved;
                 }
             }

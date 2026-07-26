@@ -208,6 +208,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
     // always had, and the same one PhosphorShaders::ShaderRegistry applies to
     // its own declared paths. A rejected field is CLEARED rather than left
     // half-resolved, so the validity checks downstream see a coherent state.
+    const QDir dir(effectDir);
     const auto resolveDeclared = [&effectDir, &e](QString& field, const char* what) {
         if (field.isEmpty()) {
             return;
@@ -223,21 +224,9 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
         }
         field = *resolved;
     };
-    const bool fragDeclared = !e.fragmentShaderPath.isEmpty();
     resolveDeclared(e.fragmentShaderPath, "fragmentShader");
     resolveDeclared(e.vertexShaderPath, "vertexShader");
     resolveDeclared(e.previewPath, "preview");
-    // A REFUSED fragment path fails the whole pack, unlike a merely MISSING one.
-    // Tolerating a missing frag is a deliberate live-reload affordance (the
-    // author is mid-edit and the file will appear); a refused one is an attack
-    // signal, and the pack can never become valid without a metadata edit — so
-    // registering it would put a permanently-unrenderable entry in the settings
-    // catalogue with no way for the user to act on it.
-    if (fragDeclared && e.fragmentShaderPath.isEmpty()) {
-        qCWarning(lcRegistry).noquote() << "Animation effect" << e.id
-                                        << "declared a fragmentShader outside its own directory — refusing the pack";
-        return std::nullopt;
-    }
 
     // Resolve user-texture paths to absolute form once at scan time —
     // mirrors fragmentShaderPath handling. This avoids per-leg

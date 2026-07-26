@@ -203,39 +203,19 @@ public:
     /// parser the live registry uses (T1.1 auto-slot assignment included), so an
     /// offline validator (`phosphor-shader-validate`) and the daemon agree on
     /// what a pack is. Returns an invalid ShaderInfo and sets @p error on a
-    /// missing/unreadable/oversized file, non-object JSON root, or a root
-    /// failing the same structural schema gate the live scan applies. Two live
-    /// rejections are deliberately NOT reproduced here — a missing fragment
-    /// shader and a multipass pack with no surviving buffer shader — because
-    /// the offline validator reports those as its own lints with file context.
+    /// missing/unreadable file or non-object JSON root. Does NOT verify that the
+    /// frag/buffer files exist on disk — that's a validator lint, not a parse
+    /// failure.
     ///
-    /// Existence is checked unevenly, and a caller cannot infer "not declared"
-    /// from an empty field: the FRAGMENT path is returned whether or not the file
-    /// is there (that one is a validator lint), a declared-but-missing
-    /// `vertexShader` is DROPPED, and a missing buffer shader clears the whole
-    /// `bufferShaderPaths` list.
-    ///
-    /// Declared paths are containment-checked: a `fragmentShader`,
-    /// `vertexShader` or `bufferShaders` entry resolving outside the pack
-    /// directory is refused, because these name files that get compiled and run
-    /// on the GPU. A refused `sourcePath` comes back EMPTY, and a refused entry
-    /// drops the whole `bufferShaderPaths` list (they are positionally aligned
-    /// with the per-buffer wrap/filter overrides, so compacting one out would
-    /// shift the rest onto the wrong buffer). Image params are NOT part of this
-    /// parse — they are resolved, and containment-checked, in
-    /// `translateParamsToUniforms`.
-    /// Parse a pack's metadata.json into a ShaderInfo (id, paths, parameters
-    /// with auto-slot assignment).
-    ///
-    /// @param validateSchema when true (the default), the metadata is first run
-    /// through the shared shader-metadata JSON schema and REJECTED on any
-    /// violation — the same gate the daemon's live scan applies, so the offline
-    /// validator refuses exactly the packs the daemon refuses. The shader-render
-    /// preview tool passes false: it is a developer aid that tolerantly previews
-    /// whatever metadata it is handed (defaulting names, dropping out-of-range
-    /// slots) rather than gatekeeping, and its own parse defaults already mirror
-    /// the tolerant behaviour. Path-traversal confinement is applied either way.
-    static ShaderInfo parsePackMetadata(const QString& packDir, QString* error = nullptr, bool validateSchema = true);
+    /// Declared paths ARE containment-checked, though: a `fragmentShader`,
+    /// `vertexShader`, `bufferShaders` entry or image param that resolves
+    /// outside the pack directory is refused, because these name files that get
+    /// compiled and run on the GPU or sampled as a texture. A refused
+    /// `sourcePath` comes back EMPTY, and a refused entry drops the whole
+    /// `bufferShaderPaths` list (they are positionally aligned with the
+    /// per-buffer wrap/filter overrides, so compacting one out would shift the
+    /// rest onto the wrong buffer).
+    static ShaderInfo parsePackMetadata(const QString& packDir, QString* error = nullptr);
 
     Q_INVOKABLE QVariantMap presetParams(const QString& shaderId, const QString& presetName) const;
     Q_INVOKABLE QStringList shaderPresetNames(const QString& shaderId) const;

@@ -13,7 +13,6 @@
 
 #include <PhosphorShaders/IWallpaperProvider.h>
 
-#include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QLoggingCategory>
@@ -34,8 +33,6 @@ Q_DECLARE_LOGGING_CATEGORY(lcShaderRegistry)
 
 std::unique_ptr<IWallpaperProvider> ShaderRegistry::s_wallpaperProvider;
 QString ShaderRegistry::s_cachedWallpaperPath;
-bool ShaderRegistry::s_wallpaperPathResolved = false;
-qint64 ShaderRegistry::s_wallpaperPathResolvedAtMs = 0;
 QImage ShaderRegistry::s_cachedWallpaperImage;
 qint64 ShaderRegistry::s_cachedWallpaperMtime = 0;
 QMutex ShaderRegistry::s_wallpaperCacheMutex;
@@ -45,101 +42,47 @@ int ShaderRegistry::s_cachedWallpaperCropNextSlot = 0;
 
 QString ShaderRegistry::wallpaperPath()
 {
-    // BOTH answers are cached for a bounded window only — never latched for
-    // the process lifetime.
-    //
-    // Why cache at all: without this every caller re-queries the provider —
-    // and the Hyprland/sway provider spawns a QProcess and blocks in
-    // waitForFinished(1000), once per overlay show and once per shader attach.
-    //
-    // Why it must EXPIRE rather than latch: `invalidateWallpaperCache()` has
-    // no callers, so there is no event that would clear it. A permanent
-    // NEGATIVE latch (resolve before plasmashell has written its config, or
-    // before swww is up) leaves every wallpaper-using shader on the
-    // transparent fallback for the whole session; a permanent POSITIVE latch
-    // means switching wallpaper to a different file is never picked up while
-    // the old file still exists on disk. Expiry keeps the blocking call
-    // bounded (at most one per interval) while preserving recovery in both
-    // directions. A non-empty path whose file has disappeared re-queries
-    // immediately rather than waiting out its window.
-    constexpr qint64 kPositiveCacheMs = 5000;
-    constexpr qint64 kNegativeCacheMs = 2000;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    {
-        QMutexLocker lock(&s_wallpaperCacheMutex);
-        if (s_wallpaperPathResolved) {
-            // A live path gets the longer window; an empty or dead one the
-            // shorter — but a dead path is still served inside its window so
-            // a deleted wallpaper cannot drive one provider query per call.
-            const qint64 age = now - s_wallpaperPathResolvedAtMs;
-            const bool alive = !s_cachedWallpaperPath.isEmpty() && QFile::exists(s_cachedWallpaperPath);
-            if (age < (alive ? kPositiveCacheMs : kNegativeCacheMs)) {
-                return s_cachedWallpaperPath;
-            }
-        }
-    }
-
-    // Query the provider OUTSIDE the lock — it may block up to a second in a
-    // QProcess wait, and holding the mutex through that stalls every
-    // concurrent wallpaper consumer. The provider handle itself is only
-    // created here and reset in invalidateWallpaperCache() (which has no
-    // callers); a hypothetical concurrent reset is documented there.
-    std::unique_ptr<IWallpaperProvider> freshProvider;
-    IWallpaperProvider* provider = nullptr;
-    {
-        QMutexLocker lock(&s_wallpaperCacheMutex);
-        provider = s_wallpaperProvider.get();
-    }
-    if (!provider) {
-        freshProvider = createWallpaperProvider();
-        provider = freshProvider.get();
-    }
-    const QString resolved = provider->wallpaperPath();
-
     QMutexLocker lock(&s_wallpaperCacheMutex);
-    if (freshProvider && !s_wallpaperProvider) {
-        s_wallpaperProvider = std::move(freshProvider);
+
+    if (!s_cachedWallpaperPath.isEmpty() && QFile::exists(s_cachedWallpaperPath)) {
+        return s_cachedWallpaperPath;
     }
-    s_cachedWallpaperPath = resolved;
-    s_wallpaperPathResolved = true;
-    s_wallpaperPathResolvedAtMs = QDateTime::currentMSecsSinceEpoch();
+
+    if (!s_wallpaperProvider) {
+        s_wallpaperProvider = createWallpaperProvider();
+    }
+
+    s_cachedWallpaperPath = s_wallpaperProvider->wallpaperPath();
     return s_cachedWallpaperPath;
 }
 
 QImage ShaderRegistry::loadWallpaperImage()
 {
-    const QString path = wallpaperPath(); // resolves (bounded-TTL cached) under its own locking
+    QMutexLocker lock(&s_wallpaperCacheMutex);
+
+    // Inline path resolution (avoid calling wallpaperPath which also locks)
+    QString path = s_cachedWallpaperPath;
+    if (path.isEmpty() || !QFile::exists(path)) {
+        lock.unlock();
+        wallpaperPath(); // populates s_cachedWallpaperPath (acquires lock internally)
+        lock.relock();
+        path = s_cachedWallpaperPath; // re-read after relock — local copy may be stale
+    }
     if (path.isEmpty()) {
         return {};
     }
+    // Check if cached image is still valid (same path + same mtime)
     const QFileInfo fi(path);
     const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
-
-    // Cache check under the lock; the decode itself runs WITHOUT the lock — a
-    // 4K wallpaper decode+convert is tens of milliseconds, and holding the
-    // process-wide mutex through it stalls every concurrent wallpaper
-    // consumer. (QImage is implicitly shared, so the returned copy is cheap.)
-    {
-        QMutexLocker lock(&s_wallpaperCacheMutex);
-        if (!s_cachedWallpaperImage.isNull() && s_cachedWallpaperMtime == mtime) {
-            return s_cachedWallpaperImage;
-        }
+    if (!s_cachedWallpaperImage.isNull() && s_cachedWallpaperMtime == mtime) {
+        return s_cachedWallpaperImage;
     }
-
+    // Load outside of lock scope is not possible since we write to static cache
     QImage img(path);
     if (img.isNull()) {
         return {};
     }
-    QImage converted = img.convertToFormat(QImage::Format_RGBA8888);
-
-    QMutexLocker lock(&s_wallpaperCacheMutex);
-    // Recheck after re-acquiring: another thread may have decoded and stored
-    // the same (or a fresher) image while we were outside the lock. Prefer
-    // the stored one so downstream cacheKey() equality checks short-circuit.
-    if (!s_cachedWallpaperImage.isNull() && s_cachedWallpaperMtime == mtime) {
-        return s_cachedWallpaperImage;
-    }
-    s_cachedWallpaperImage = std::move(converted);
+    s_cachedWallpaperImage = img.convertToFormat(QImage::Format_RGBA8888);
     s_cachedWallpaperMtime = mtime;
     qCDebug(lcShaderRegistry) << "Loaded and cached wallpaper image:" << path << s_cachedWallpaperImage.size();
     return s_cachedWallpaperImage;
@@ -176,16 +119,7 @@ QRect ShaderRegistry::computeWallpaperCropRect(QSize wpSize, const QRect& physGe
         coverY = 0.0;
     } else {
         coverW = wpW;
-        // NOT clamped to 1.0. `physGeom.isValid()` already guarantees height >= 1
-        // so `physAspect` is strictly positive, and clamping at 1.0 silently
-        // rewrote the crop for every PORTRAIT or rotated output (physAspect < 1),
-        // where it must divide by the real aspect. The sibling branch above uses
-        // `physAspect` unclamped, and so does the shader this mirrors
-        // (data/overlays/shared/wallpaper.glsl: uv.y scaled by wpAspect/scrAspect).
-        // Getting this wrong made adjacent virtual screens on such an output
-        // sample different portions of the wallpaper, breaking the seam-free
-        // tiling the edge-independent maths below exists to guarantee.
-        coverH = wpW / physAspect;
+        coverH = wpW / qMax<qreal>(physAspect, 1.0);
         coverX = 0.0;
         coverY = (wpH - coverH) * 0.5;
     }
@@ -262,15 +196,8 @@ QImage ShaderRegistry::loadWallpaperImage(const QRect& subGeom, const QRect& phy
 
 void ShaderRegistry::invalidateWallpaperCache()
 {
-    // Currently has no callers. If one appears, note that wallpaperPath()
-    // queries the provider outside the lock, so resetting the provider here
-    // concurrently with an in-flight query would destroy it mid-use — a
-    // caller must guarantee no concurrent resolution (or this must move to a
-    // shared_ptr handoff).
     QMutexLocker lock(&s_wallpaperCacheMutex);
     s_cachedWallpaperPath.clear();
-    s_wallpaperPathResolved = false;
-    s_wallpaperPathResolvedAtMs = 0;
     s_cachedWallpaperImage = QImage();
     s_cachedWallpaperMtime = 0;
     for (auto& entry : s_cachedWallpaperCrops) {
