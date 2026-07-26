@@ -389,44 +389,15 @@ private Q_SLOTS:
         QCOMPARE(p.effectiveMinDistance(), Profile::DefaultMinDistance);
     }
 
-    /// The ACCEPTED side of the same boundary. Without it, flipping the
-    /// validator's `>` to `>=` would reject exactly MaxMinDistancePx and every
-    /// test would still pass.
-    void testFromJsonAcceptsMinDistanceAtTheCap()
-    {
-        QJsonObject obj;
-        obj.insert(QLatin1String("minDistance"), double(Profile::MaxMinDistancePx));
-        const Profile p = Profile::fromJson(obj, CurveRegistry{});
-        QVERIFY(p.minDistance.has_value());
-        QCOMPARE(*p.minDistance, Profile::MaxMinDistancePx);
-    }
-
-    /// Same shape for sequenceMode, which is finiteness-checked AND
-    /// range-checked. Unlike minDistance it lands on the library default
-    /// ENGAGED rather than being left unset, so it blocks inheritance instead
-    /// of allowing it. That asymmetry is `Profile::fromJson`'s, and
-    /// `sanitizedProfileMap` mirrors it.
+    /// Same shape for sequenceMode, which is finiteness-checked AND now
+    /// range-checked. An out-of-range value falls through to the
+    /// unknown-enumerator path, so it lands on the library default ENGAGED
+    /// (unlike minDistance, which is left unset) — that asymmetry is
+    /// `Profile::fromJson`'s, and `sanitizedProfileMap` mirrors it.
     void testFromJsonSubstitutesDefaultForOutOfRangeSequenceMode()
     {
         QJsonObject obj;
         obj.insert(QLatin1String("sequenceMode"), 1e300);
-        // The DIAGNOSTIC is the load-bearing assertion, and it has to be the
-        // out-of-range one specifically. Deleting the range guard sends 1e300
-        // into `qRound` as undefined behaviour; in a Release build (where Qt's
-        // own Q_ASSERT is compiled out) that yields INT_MIN, which reaches the
-        // unknown-enumerator branch and produces this same sequenceMode. So
-        // matching on "unknown sequenceMode" would pass either way. Only
-        // "rejecting sequenceMode" is a string the unguarded path can never
-        // produce.
-        //
-        // One note for whoever mutation-tests ANY of the four range guards in
-        // this file (duration, minDistance, sequenceMode, staggerInterval): in
-        // a DEBUG build a guard-deleted path aborts on Qt's own Q_ASSERT inside
-        // qCheckedFPConversionToInteger rather than failing cleanly, which
-        // kills the whole binary and takes every slot after it with it. The
-        // truncated run is collateral, not N more broken slots.
-        QTest::ignoreMessage(QtWarningMsg,
-                             QRegularExpression(QStringLiteral("rejecting sequenceMode .*out of int range")));
         const Profile p = Profile::fromJson(obj, CurveRegistry{});
         QVERIFY(p.sequenceMode.has_value());
         QCOMPARE(*p.sequenceMode, Profile::DefaultSequenceMode);

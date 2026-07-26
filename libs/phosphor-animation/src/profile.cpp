@@ -259,10 +259,10 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // value comes from a file a user can hand-edit. Checking the
         // rounded result instead only worked by accident, on the
         // platform where the UB conversion happens to pin to INT_MIN.
-        if (!std::isfinite(rawDouble) || rawDouble < 0.0 || rawDouble > qreal(std::numeric_limits<int>::max())) {
-            qCWarning(lcProfile).nospace() << "Profile::fromJson: rejecting minDistance " << rawDouble
-                                           << " (expected 0 <= minDistance <= " << std::numeric_limits<int>::max()
-                                           << ") — library default will apply";
+        if (!std::isfinite(rawDouble) || rawDouble < 0.0 || rawDouble > qreal(MaxMinDistancePx)) {
+            qCWarning(lcProfile).nospace()
+                << "Profile::fromJson: rejecting minDistance " << rawDouble
+                << " (expected 0 <= minDistance <= " << MaxMinDistancePx << " px) — library default will apply";
         } else {
             p.minDistance = qRound(rawDouble);
         }
@@ -271,30 +271,34 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // toDouble + qRound (not toInt): handles `0.0` from non-C++
         // serializers without falling back to the toInt(default) path.
         // Same rationale as minDistance / staggerInterval.
-        // A non-number lands on NaN, which fails the roundable test below and
-        // takes the substituting branch — sequenceMode keeps its documented
-        // engaged-default behaviour rather than being left unset. `wasNumeric`
-        // only suppresses the second diagnostic: numericField has already named
-        // the field, and "rejecting sequenceMode nan" would report a value the
-        // file never contained.
-        const std::optional<qreal> sequenceValue = numericField(JsonFieldSequenceMode);
-        const bool wasNumeric = sequenceValue.has_value();
-        const qreal rawDouble = sequenceValue.value_or(std::numeric_limits<qreal>::quiet_NaN());
+        const qreal rawDouble =
+            obj.value(QLatin1String(JsonFieldSequenceMode)).toDouble(static_cast<int>(DefaultSequenceMode));
         // Range-checked as well as finiteness-checked, like the minDistance and
         // staggerInterval branches: `std::isfinite` alone still admits 1e300,
         // and `qRound` on a value outside the int range is undefined behaviour.
-        //
-        // The band is half a unit inside the int range on both ends, because
-        // Qt's `qRound(double)` is `int(d + 0.5)` for non-negative d and
-        // `int(d - 0.5)` otherwise. Testing against INT_MAX itself would admit
-        // 2147483647.0, whose `d + 0.5` is out of int range and so is UB in the
-        // conversion — the same off-by-a-rounding-step the minDistance branch
-        // was already fixed for.
-        const bool roundable = std::isfinite(rawDouble) && rawDouble > qreal(std::numeric_limits<int>::min()) + 0.5
-            && rawDouble < qreal(std::numeric_limits<int>::max()) - 0.5;
-        if (!roundable && !wasNumeric) {
-            // Non-numeric: numericField already reported it. Substitute the
-            // engaged default and move on without a second diagnostic.
+        // An out-of-range value falls through to the unknown-enumerator path
+        // below, which is where it belongs.
+        const bool roundable = std::isfinite(rawDouble) && rawDouble >= qreal(std::numeric_limits<int>::min())
+            && rawDouble <= qreal(std::numeric_limits<int>::max());
+        const int raw = roundable ? qRound(rawDouble) : static_cast<int>(DefaultSequenceMode);
+        // Map valid enumerators; anything else falls back to the library
+        // default. This is NOT forward-compat with future enumerators
+        // written by a newer client — those would silently land on
+        // AllAtOnce, not on a behaviorally-similar mode. If new modes
+        // are added, bump the schema and route through migration code.
+        if (raw == static_cast<int>(SequenceMode::AllAtOnce) || raw == static_cast<int>(SequenceMode::Cascade)) {
+            p.sequenceMode = static_cast<SequenceMode>(raw);
+        } else {
+            // Log so schema drift doesn't silently paper over as "AllAtOnce"
+            // — a newer client writing an unknown enumerator is something a
+            // future-maintainer wants to see in logs, not discover via a
+            // mysterious animation-behaviour regression. Rate-limited to
+            // one message per distinct value per process (see
+            // shouldWarnUnknownSequenceMode).
+            if (shouldWarnUnknownSequenceMode(raw)) {
+                qCWarning(lcProfile) << "Profile::fromJson: unknown sequenceMode" << raw
+                                     << "— substituting DefaultSequenceMode (schema drift?)";
+            }
             p.sequenceMode = DefaultSequenceMode;
         } else if (!roundable) {
             // Its own diagnostic, distinct from the unknown-enumerator one

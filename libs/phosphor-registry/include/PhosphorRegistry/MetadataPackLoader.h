@@ -36,8 +36,8 @@ namespace PhosphorRegistry {
 // ## What it does
 //
 //   - Owns a phosphor-fsloader MetadataPackScanStrategy<Entry> +
-//     WatchedDirectorySet (the same scan/watch substrate the
-//     since-removed MetadataPackRegistryBase used), configured with a domain Parser
+//     WatchedDirectorySet (the same scan/watch substrate the legacy
+//     the since-removed MetadataPackRegistryBase used), configured with a domain Parser
 //     that turns one pack's metadata.json into a shared_ptr<Factory>.
 //   - On every committed rescan, reconciles the Registry to match the
 //     freshly-scanned set: NEW packs are registerFactory'd, REMOVED

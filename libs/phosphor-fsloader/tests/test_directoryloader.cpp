@@ -219,11 +219,7 @@ private Q_SLOTS:
         loader.setDebounceIntervalForTest(1);
         QCOMPARE(loader.loadFromDirectory(m_tmp->path(), LiveReload::On), 0);
 
-        // Spy BEFORE the trigger. Several slots below attach theirs after, and
-        // are safe because no event loop spins in between so the queued
-        // directoryChanged cannot be delivered early. Here the debounce is 1 ms
-        // and the trigger is a real file write, so the margin is not worth
-        // relying on.
+        // Spy BEFORE the trigger, per this file's convention.
         QSignalSpy spy(&loader, &DirectoryLoader::entriesChanged);
 
         // Rewrite the SAME path as valid JSON. No directory entry is created or

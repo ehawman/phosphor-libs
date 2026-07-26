@@ -106,8 +106,7 @@ private:
 ## Dependencies
 
 - `QtCore`, `QtGui`
-- [`phosphor-fsloader`](../phosphor-fsloader/README.md) — schema validation + path guards, reached via `phosphor-registry`'s `MetadataPackLoader`
-- [`phosphor-registry`](../phosphor-registry/README.md) — `Registry<T>` + `MetadataPackLoader<T>`, both reached through `ShaderRegistry`'s public headers, so this is a PUBLIC dependency
+- [`phosphor-fsloader`](../phosphor-fsloader/README.md) — `MetadataPackScanStrategy`
 
 ## See also
 

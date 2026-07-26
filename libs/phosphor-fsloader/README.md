@@ -93,34 +93,17 @@ loader.loadFromDirectories({systemDir, userDir}, LiveReload::On);
 A metadata-pack registry (used by shader / animation-shader registries):
 
 ```cpp
-// `MyPack` must derive PhosphorRegistry::IFactoryBase — the loader
-// static_asserts on it. The registry is OWNED by the consumer and BORROWED by
-// the loader, so declare it first.
 class MyPackRegistry : public QObject {
-    Q_OBJECT
 public:
     MyPackRegistry()
         : m_loader(std::make_unique<PhosphorRegistry::MetadataPackLoader<MyPack>>(
-              &m_registry,
-              [](const QString& subdir, const QJsonObject& root, bool isUser)
-                  -> std::shared_ptr<MyPack> {
-                  return parseMyPack(subdir, root, isUser);
-              },
-              myLogCategory()))
+              myLogCategory(), makeParser()))
     {
         m_loader->setOnCommitted([this] { Q_EMIT packsChanged(); });
     }
-
-    void addSearchPath(const QString& dir) { m_loader->addSearchPath(dir); }
-    void setUserPath(const QString& dir) { m_loader->setUserPath(dir); }
-    void refresh() { m_loader->refresh(); }
-    // … expose payload-typed lookups over m_registry
-
-Q_SIGNALS:
-    void packsChanged();
+    // … expose payload-typed lookups over m_loader
 
 private:
-    PhosphorRegistry::Registry<MyPack> m_registry;
     std::unique_ptr<PhosphorRegistry::MetadataPackLoader<MyPack>> m_loader;
 };
 // Composition root then wires:
