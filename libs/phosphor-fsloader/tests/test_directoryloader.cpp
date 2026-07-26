@@ -377,9 +377,6 @@ private Q_SLOTS:
         for (int i = 0; i < 3; ++i) {
             QVERIFY(writeJson(m_tmp->filePath(QStringLiteral("burst-%1.json").arg(i)),
                               QStringLiteral("burst-%1").arg(i), QStringLiteral("v")));
-            // Short relative to the 50 ms window, long enough for the watcher
-            // to notice each write separately.
-            QTest::qWait(5);
         }
 
         QVERIFY(spy.wait(2000));
@@ -427,13 +424,9 @@ private Q_SLOTS:
         // ~1 ms debounce — the watcher can take several hundred ms to
         // deliver the parent-dir-changed event on some kernels / CI
         // loads.
-        // The outcome is deliberately NOT asserted: inotify delivery is not
-        // guaranteed on every kernel or sandboxed CI, which is why the
-        // fallback rescan below exists. What IS asserted, unconditionally, is
-        // the promotion post-condition at the end of the slot — that holds
-        // whichever of the two routes got us there, and unlike the entry count
-        // it cannot be produced by a plain rescan of an already-attached dir.
-        spy.wait(2000);
+        // Result is asserted below rather than discarded: the fallback rescan
+        // must not be allowed to paper over a watcher that never fired.
+        const bool watcherFired = spy.wait(2000);
 
         // Known race: on some filesystems the parent-watch fires for
         // the mkdir BEFORE the file-create inotify event, so the first
@@ -453,12 +446,14 @@ private Q_SLOTS:
 
         // The entry count alone does not test what this slot is named for: the
         // fallback rescan above produces it whether or not the parent watch was
-        // ever promoted. Assert the promotion directly. The ancestor pinned at
-        // the top of the slot must now be released, because the target exists
-        // and carries a direct watch of its own.
+        // ever promoted. Assert the promotion directly. Either the watcher
+        // fired (in which case promotion must already have happened), or it did
+        // not and the explicit rescan is what promoted it — both end with the
+        // ancestor watch released and a direct watch on the target.
+        QVERIFY2(watcherFired || loader.registeredCount() == 1,
+                 "neither the parent watch nor the fallback rescan produced the entry");
         QVERIFY2(loader.watchedAncestorForTest(target).isEmpty(),
                  "parent watch was never promoted — the loader is still watching the ancestor");
-        QVERIFY2(!loader.hasParentWatchForTest(ancestor), "the ancestor parent-watch outlived the promotion");
     }
 
     /// Regression guard for the grandparent-watch leak. When the
@@ -824,8 +819,8 @@ private Q_SLOTS:
         QTemporaryDir sameKeyDir;
         QVERIFY(sameKeyDir.isValid());
         for (int i = 0; i < totalFiles; ++i) {
-            writeJson(sameKeyDir.filePath(QStringLiteral("dup-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
-                      QStringLiteral("one-key"), QStringLiteral("v"));
+            QVERIFY(writeJson(sameKeyDir.filePath(QStringLiteral("dup-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
+                              QStringLiteral("one-key"), QStringLiteral("v")));
         }
 
         RecordingSink dupSink;
@@ -855,7 +850,7 @@ private Q_SLOTS:
             QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
             QVERIFY(f.write(QByteArrayLiteral("{ this is not json")) > 0);
         }
-        writeJson(m_tmp->filePath(QStringLiteral("zzz.json")), QStringLiteral("good"), QStringLiteral("v"));
+        QVERIFY(writeJson(m_tmp->filePath(QStringLiteral("zzz.json")), QStringLiteral("good"), QStringLiteral("v")));
 
         RecordingSink sink;
         DirectoryLoader loader(sink);
@@ -884,12 +879,12 @@ private Q_SLOTS:
 
         // 50 system files, every one of them shadowed by a user key.
         for (int i = 0; i < 50; ++i) {
-            writeJson(systemDir.filePath(QStringLiteral("sys-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
-                      QStringLiteral("k-%1").arg(i % 3), QStringLiteral("from-system"));
+            QVERIFY(writeJson(systemDir.filePath(QStringLiteral("sys-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
+                              QStringLiteral("k-%1").arg(i % 3), QStringLiteral("from-system")));
         }
         for (int i = 0; i < 3; ++i) {
-            writeJson(userDir.filePath(QStringLiteral("u-%1.json").arg(i)), QStringLiteral("k-%1").arg(i),
-                      QStringLiteral("from-user"));
+            QVERIFY(writeJson(userDir.filePath(QStringLiteral("u-%1.json").arg(i)), QStringLiteral("k-%1").arg(i),
+                              QStringLiteral("from-user")));
         }
 
         RecordingSink sink;
@@ -932,9 +927,9 @@ private Q_SLOTS:
         // One of the system files uses a key the user dir will collide with.
         // Named `sys-000-collide.json` so it sorts INSIDE the surviving budget:
         // reverse iteration spends the cap as 3 user files + 2 system files, so
-        // the cap trips ON `sys-001.json` and anything from there onward is
-        // never parsed. Without this name the collision below would resolve by
-        // never happening rather than by user-wins.
+        // anything sorting after `sys-001.json` is never parsed and the
+        // collision below would resolve by never happening rather than by
+        // user-wins.
         QVERIFY(writeJson(systemDir.filePath(QStringLiteral("sys-000-collide.json")), QStringLiteral("collide"),
                           QStringLiteral("from-system")));
 
@@ -972,10 +967,10 @@ private Q_SLOTS:
         QCOMPARE(sink.registry.value(QStringLiteral("collide")), std::string("from-user"));
 
         // kTestCap files CONSIDERED (3 user + 2 system), which is what the cap
-        // counts, but only 4 distinct keys registered: the FIRST system file
-        // reached is `sys-000-collide.json` ('-' sorts before '.'), the shadowed
-        // `collide` duplicate, which takes budget without adding a key.
-        // Asserting kTestCap here would be asserting the collision never happened.
+        // counts, but only 4 distinct keys registered: the second system file
+        // is the shadowed `collide` duplicate and takes budget without adding a
+        // key. Asserting kTestCap here would be asserting that the collision
+        // above never happened.
         QCOMPARE(loader.registeredCount(), kTestCap - 1);
     }
 

@@ -145,13 +145,6 @@ private:
         QString id; ///< Registry id the file registered under
         qint64 size = -1;
         qint64 mtimeMs = -1;
-        /// User/system classification at stamp time. Part of the reuse key:
-        /// the classification decides both the trust flag on the algorithm
-        /// AND which VM the script runs in (shared bundled VM vs isolated
-        /// per-user-script VM), so a path whose classification flips between
-        /// scans (XDG_DATA_HOME repointed, the user dir starting to resolve)
-        /// must be rebuilt rather than reused with the stale trust level.
-        bool isUser = false;
     };
 
     void loadFromDirectory(const QString& dir, bool isUserDir, const QString& canonicalUserDir,

@@ -23,7 +23,6 @@
 #include <QSet>
 #include <QStandardPaths>
 
-#include <algorithm>
 #include <utility>
 
 namespace PhosphorTiles {
@@ -36,14 +35,14 @@ namespace PhosphorTiles {
 
 // Hard cap on scripts REGISTERED per rescan, summed across every
 // registered directory. Same magnitude as DirectoryLoader::kMaxEntries and
-// MetadataPackScanStrategy::kDefaultMaxEntries, but deliberately NOT the
-// same quantity: those two count files/subdirs considered, because counting
-// registrations let a spray of files that each parse and then register
-// nothing slip past the guard entirely. That hole does not exist here —
-// MaxWatchedFilesPerDir above bounds enumeration per directory
-// independently, so the work a rejected file can cost is already capped at
-// 100 x N_dirs before this counter is consulted. Typical script counts are
-// single digits; 10k is purely a DoS guard.
+// MetadataPackScanStrategy::kDefaultMaxEntries. Those two count entries
+// CONSIDERED, because counting registrations lets a spray of files that each
+// parse and then register nothing slip past the guard entirely. This counter
+// is allowed to count registrations only because the considered-count is
+// already bounded upstream: `validatedLuauFiles` caps files considered per
+// directory at MaxWatchedFilesPerDir, so the total work a spray can buy is
+// 100 x N_dirs regardless of how many of those files survive. Typical script
+// counts are single digits; 10k is purely a DoS guard.
 static constexpr int kMaxScripts = 10'000;
 
 /// Scan strategy backing the loader's `WatchedDirectorySet`. Forwards
@@ -519,21 +518,10 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
         // reverse (a new user script shadowing a stamped bundled one) is caught
         // by the first-wins guard below, which runs after the id is known and
         // refuses the bundled file whichever way its id was derived.
-        // (size, mtime) is the whole key, so a content edit preserving both —
-        // `cp -p`, `touch -r`, or an edit finer than the filesystem's mtime
-        // granularity — keeps the OLD compiled algorithm live indefinitely.
-        // Before reuse existed every rescan re-parsed the source, so that
-        // window closed on the next inotify wake. Accepted: it is the same
-        // (size, mtime) pair the change signature already trusts, so a stamp
-        // that can fool this can equally fool the signature into reporting no
-        // change at all.
         const ScriptStamp prev = prevStamps.value(fullPath);
         const QFileInfo scriptInfo(fullPath);
-        // `isUser` is part of the key: reuse must not carry a stale trust
-        // classification (and with it the wrong VM) across a scan where the
-        // path's user/system classification flipped.
         const bool stampMatches = !prev.id.isEmpty() && prev.size == scriptInfo.size()
-            && prev.mtimeMs == scriptInfo.lastModified().toMSecsSinceEpoch() && prev.isUser == isUserDir;
+            && prev.mtimeMs == scriptInfo.lastModified().toMSecsSinceEpoch();
         bool reusedExisting = false;
         if (stampMatches) {
             const TilingAlgorithm* live = m_registry->algorithm(prev.id);
@@ -571,6 +559,7 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
 
         // registerAlgorithm() handles replacement internally (removes old,
         // takes ownership of new) — no need to unregister first.
+        auto* registry = m_registry;
         if (!reusedExisting) {
             algo->setUserScript(isUserDir);
         }
@@ -634,12 +623,11 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
         }
 
         if (!reusedExisting) {
-            m_registry->registerAlgorithm(scriptId, algo.release());
+            registry->registerAlgorithm(scriptId, algo.release());
         }
         m_scriptIdToPath[scriptId] = fullPath;
-        m_scriptStamps.insert(
-            fullPath,
-            ScriptStamp{scriptId, scriptInfo.size(), scriptInfo.lastModified().toMSecsSinceEpoch(), isUserDir});
+        m_scriptStamps.insert(fullPath,
+                              ScriptStamp{scriptId, scriptInfo.size(), scriptInfo.lastModified().toMSecsSinceEpoch()});
 
         // qCDebug, not qCInfo: this fires once per script on every rescan,
         // including the ones the signature diff proves changed nothing, so at
@@ -666,11 +654,7 @@ QStringList ScriptedAlgorithmLoader::validatedLuauFiles(const QString& dirPath, 
     // inside canonicalDir after symlink expansion). Leaving NoSymLinks in the
     // filter would additionally block benign user-local symlinks pointing at
     // read-only system script directories.
-    // `QDir::Name` explicitly, matching JsonScanStrategy and PluginLoader. The
-    // default sort is Name|IgnoreCase, and the ordering stopped being cosmetic
-    // the moment the cap below started counting files CONSIDERED: in a
-    // directory over the cap, sort order decides which files survive.
-    const QStringList files = dirObj.entryList({QStringLiteral("*.luau")}, QDir::Files | QDir::Readable, QDir::Name);
+    const QStringList files = dirObj.entryList({QStringLiteral("*.luau")}, QDir::Files | QDir::Readable);
     // Count files CONSIDERED, not files kept. Counting survivors would let a
     // directory sprayed with dangling or escaping `*.luau` symlinks spend one
     // `canonicalFilePath()` realpath syscall per entry on the GUI thread while

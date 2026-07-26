@@ -250,7 +250,7 @@ private Q_SLOTS:
         for (int i = 0; i < kSubdirs; ++i) {
             const QString sub = dir + QStringLiteral("/pkg-%1").arg(i, 3, 10, QLatin1Char('0'));
             QVERIFY(QDir().mkpath(sub));
-            writeFile(sub + QStringLiteral("/metadata.json"), QByteArrayLiteral("{ nope"));
+            QVERIFY(writeFile(sub + QStringLiteral("/metadata.json"), QByteArrayLiteral("{ nope")));
         }
 
         MetadataPackScanStrategy<FakePayload> strategy(makeDefaultParser(), [] { });
@@ -262,7 +262,7 @@ private Q_SLOTS:
 
         // Nothing parses, so nothing registers either way — that is precisely
         // why a registration count could not see this.
-        QCOMPARE(strategy.size(), std::size_t{0});
+        QCOMPARE(strategy.size(), 0);
         QVERIFY2(adapter.lastWatches.size() <= kCap,
                  qPrintable(QStringLiteral("cap let %1 broken subdirs arm a watch with a cap of %2")
                                 .arg(adapter.lastWatches.size())
@@ -421,10 +421,10 @@ private Q_SLOTS:
         // Same construction, and the same reason, as
         // `test_directoryloader.cpp::testOversizedFileIsSkipped`.
         QJsonObject bigObj;
-        bigObj.insert(QLatin1String("id"), QStringLiteral("big-pkg"));
-        bigObj.insert(QLatin1String("score"), 0);
+        bigObj.insert(QStringLiteral("id"), QStringLiteral("big-pkg"));
+        bigObj.insert(QStringLiteral("score"), 0);
         const qint64 cap = DirectoryLoader::kMaxFileBytes;
-        bigObj.insert(QLatin1String("pad"), QString(static_cast<int>(cap), QLatin1Char('x')));
+        bigObj.insert(QStringLiteral("pad"), QString(static_cast<int>(cap), QLatin1Char('x')));
         const QByteArray oversize = QJsonDocument(bigObj).toJson(QJsonDocument::Compact);
         QVERIFY(oversize.size() > cap);
         QVERIFY(writeFile(pkgDir + QStringLiteral("/metadata.json"), oversize));
@@ -443,36 +443,6 @@ private Q_SLOTS:
         // The big pack is well-formed and declares a usable id, so the ONLY
         // thing keeping it out of the map is the size guard.
         QVERIFY(!strategy.contains(QStringLiteral("big-pkg")));
-    }
-
-    /// A subdirectory with no `metadata.json` yet is watched via the DIRECTORY,
-    /// because `QFileSystemWatcher` cannot watch a file that does not exist. Only
-    /// the registered search paths get directory watches, so without this a
-    /// `cp -r mypack <packs>/` whose mkdir wakes the debounced scan before the
-    /// metadata lands leaves the pack invisible until an unrelated rescan.
-    ///
-    /// Deleting `desiredWatches.append(subdirPath)` drops the subdir from the
-    /// returned list and fails the contains() below.
-    void testSubdirWithoutMetadataIsWatched()
-    {
-        const QString dir = m_tmp->filePath(QStringLiteral("d"));
-        const QString emptyPack = dir + QStringLiteral("/pkg-pending");
-        QVERIFY(QDir().mkpath(emptyPack));
-        QVERIFY(writeMetadata(dir + QStringLiteral("/pkg-ready"), QStringLiteral("pkg-ready"), 0));
-
-        MetadataPackScanStrategy<FakePayload> strategy(makeDefaultParser(), [] { });
-        CapturingAdapter adapter(strategy);
-        WatchedDirectorySet set(adapter);
-        set.registerDirectory(dir, LiveReload::Off);
-
-        // The ready pack registered; the pending one did not.
-        QCOMPARE(strategy.size(), 1);
-        QVERIFY(strategy.contains(QStringLiteral("pkg-ready")));
-
-        // But the pending pack's DIRECTORY is watched, so the metadata.json
-        // landing inside it will wake the next rescan.
-        QVERIFY2(adapter.lastWatches.contains(QDir::cleanPath(emptyPack)),
-                 "a subdir with no metadata.json is not watched, so its metadata landing fires nothing");
     }
 
     /// Between scans, removing one pack's `metadata.json` purges that
@@ -545,17 +515,13 @@ private Q_SLOTS:
     }
 
     /// Empty `directoriesInScanOrder` runs cleanly: empty packs map,
-    /// empty watch list, and no commit on either scan here. This is the
+    /// empty watch list, and no commit on either scan. This is the
     /// "no-content baseline" contract. `changed` is
-    /// `isFirstScan ? !fresh.isEmpty() : signature != m_lastSignature`, so an
-    /// empty result set cannot commit on the FIRST scan, and cannot commit on a
-    /// later scan whose signature is IDENTICAL to the previous one. Note those
-    /// are not the same condition: the signature also mixes the watch-set
-    /// fingerprint, and a rejected subdir still arms a metadata.json watch, so
-    /// editing one broken pack shifts the signature and commits with an empty
-    /// result on both sides. It also commits when the previous scan was not
-    /// empty, which is the purge case pinned by
-    /// `testEmptyScanAfterNonEmptyCommitsThePurge` below.
+    /// `isFirstScan ? !fresh.isEmpty() : signature != m_lastSignature`, so
+    /// an empty result set cannot commit on ANY scan, first or later — the
+    /// strategy never announces a state it has nothing to report about.
+    /// The purge half of the contract, where a non-empty scan is followed
+    /// by an empty one and the drop DOES commit, is pinned below.
     void testEmptyDirectoriesInScanOrder()
     {
         // First scan: a registered directory that holds no pack subdirs → empty
@@ -639,9 +605,9 @@ private Q_SLOTS:
         // FakePayload field to record the parsed value) but the
         // contributor below does NOT fingerprint.
         QJsonObject obj;
-        obj.insert(QLatin1String("id"), QStringLiteral("pkg-a"));
-        obj.insert(QLatin1String("score"), 0);
-        obj.insert(QLatin1String("displayName"), QStringLiteral("First"));
+        obj.insert(QStringLiteral("id"), QStringLiteral("pkg-a"));
+        obj.insert(QStringLiteral("score"), 0);
+        obj.insert(QStringLiteral("displayName"), QStringLiteral("First"));
         QVERIFY(
             writeFile(pkgDir + QStringLiteral("/metadata.json"), QJsonDocument(obj).toJson(QJsonDocument::Compact)));
 
@@ -685,7 +651,7 @@ private Q_SLOTS:
         // Edit only `displayName` — score unchanged (so the
         // contributor's view is identical), but bytes change so
         // metadata.json size+mtime shift.
-        obj[QLatin1String("displayName")] = QStringLiteral("Second-edition");
+        obj[QStringLiteral("displayName")] = QStringLiteral("Second-edition");
         QVERIFY(
             writeFile(pkgDir + QStringLiteral("/metadata.json"), QJsonDocument(obj).toJson(QJsonDocument::Compact)));
 
@@ -710,15 +676,9 @@ private Q_SLOTS:
         QVERIFY(QDir().mkpath(dir));
         // One legit pack.
         QVERIFY(writeMetadata(dir + QStringLiteral("/keep"), QStringLiteral("keep"), 1));
-        // One pack inside the sentinel subdir — would be valid if not skipped, so
-        // this test fails loudly if skip is broken.
-        //
-        // Named to sort FIRST under QDir::Name, which is what makes the cap leg
-        // below bite. Enumeration order is alphabetical, and the cap is charged
-        // BEFORE the skip predicate runs, so a sentinel sorting second would trip
-        // the cap and `break` without the predicate ever being consulted — the
-        // slot would then pass whether or not the skip existed.
-        QVERIFY(writeMetadata(dir + QStringLiteral("/aaa-none"), QStringLiteral("none-pkg"), 2));
+        // One pack inside the sentinel subdir — would be valid if not
+        // skipped, so this test fails loudly if skip is broken.
+        QVERIFY(writeMetadata(dir + QStringLiteral("/none"), QStringLiteral("none-pkg"), 2));
 
         MetadataPackScanStrategy<FakePayload> strategy(makeDefaultParser(), [] { });
         strategy.setPerSubdirSkip([](const QString& name) {

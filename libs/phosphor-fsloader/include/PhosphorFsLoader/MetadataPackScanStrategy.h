@@ -370,13 +370,8 @@ public:
     /// `subdirsConsidered >= m_maxEntries` with both sides `int`, so a negative
     /// cap does not wrap — it trips on the very first subdir of every scan,
     /// which purges every previously registered pack. Asserted in debug builds
-    /// and, in release, ignored in favour of `kDefaultMaxEntries` so a bad cap
-    /// costs the caller its setting rather than the registry its contents.
-    ///
-    /// Zero is a DIFFERENT case and is honoured, matching
-    /// `DirectoryLoader::JsonScanStrategy::setMaxEntries`: "admit nothing" is a
-    /// coherent thing for a caller to ask for, where "admit fewer than nothing"
-    /// is a bug. The two sibling scanners must not diverge on this.
+    /// and clamped in release so the worst case is "cap of zero", not a
+    /// silently emptied registry with no diagnostic.
     void setMaxEntries(int cap)
     {
         Q_ASSERT_X(cap >= 0, "MetadataPackScanStrategy::setMaxEntries", "cap must be non-negative");
@@ -520,13 +515,6 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     // Refusing the whole scan instead leaves the previously registered packs
     // in place and logs something an operator can grep for.
     if (!m_parser) {
-        // NOTE the second-order consequence of the empty return: the caller
-        // (`WatchedDirectorySet::rescanAll`) feeds it straight into
-        // `syncFileWatches`, which removes every per-file watch not in the
-        // returned list — so a parserless strategy not only keeps the
-        // previously registered packs frozen, it silently disarms live
-        // reload for them, permanently (there is no parser setter, so the
-        // condition never clears for the strategy's lifetime).
         qCWarning(m_loggingCat ? *m_loggingCat : detail::lcMetadataPackScan())
             << "MetadataPackScanStrategy: no parser configured, skipping scan";
         return {};
