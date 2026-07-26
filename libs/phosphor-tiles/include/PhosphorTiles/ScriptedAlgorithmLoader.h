@@ -11,7 +11,6 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
-#include <QStringList>
 #include <QString>
 #include <QStringList>
 

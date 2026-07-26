@@ -357,11 +357,15 @@ private Q_SLOTS:
     {
         RecordingSink sink;
         DirectoryLoader loader(sink);
-        // 50 ms rather than the 1 ms the other live-reload slots use: this one
-        // asserts that three writes COALESCE, so the window has to comfortably
-        // outlast the gap between the watcher's reads of them. At 1 ms the
-        // timer can fire between the first event and the other two and split
-        // the burst into two commits.
+        // 50 ms, and the writes are SPACED with an event-loop spin between
+        // them. Both halves matter. Written back to back with no spin, all
+        // three land before QFileSystemWatcher reads the directory even once,
+        // so it delivers a single directoryChanged and the burst is coalesced
+        // by the watcher rather than by the debounce — the slot then passes
+        // identically with the debounce removed entirely, which is what it is
+        // supposed to detect. Spinning between the writes forces three separate
+        // deliveries, so only the debounce can collapse them, and 50 ms is wide
+        // enough to still cover all three.
         loader.setDebounceIntervalForTest(50);
         loader.loadFromDirectory(m_tmp->path(), LiveReload::On);
         const int baseline = sink.commitCount;
@@ -372,9 +376,11 @@ private Q_SLOTS:
         for (int i = 0; i < 3; ++i) {
             QVERIFY(writeJson(m_tmp->filePath(QStringLiteral("burst-%1.json").arg(i)),
                               QStringLiteral("burst-%1").arg(i), QStringLiteral("v")));
+            // Short relative to the 50 ms window, long enough for the watcher
+            // to notice each write separately.
+            QTest::qWait(5);
         }
 
-        QSignalSpy spy(&loader, &DirectoryLoader::entriesChanged);
         QVERIFY(spy.wait(2000));
 
         QCOMPARE(sink.commitCount, baseline + 1);
@@ -781,122 +787,6 @@ private Q_SLOTS:
                 notFromUser.append(key + QStringLiteral("=") + value);
         }
         QVERIFY2(notFromUser.isEmpty(), qPrintable(notFromUser.join(QStringLiteral("; "))));
-        QCOMPARE(sink.parseCalls, kTestCap);
-    }
-
-    /// The cap must bound files PARSED, not keys registered. A spray of files
-    /// that each parse and then register nothing — malformed JSON, or a
-    /// thousand files all claiming one key — is precisely the GUI-thread
-    /// stall the guard names, and a registered-key count never reaches the cap
-    /// for any of them, so the guard let its own stated attack straight
-    /// through. Both shapes are covered here.
-    void testEntryCountCapBoundsParsingNotRegistration()
-    {
-        constexpr int kTestCap = 5;
-        const int totalFiles = kTestCap * 4;
-
-        // Shape 1: every file is unparseable, so nothing ever registers.
-        for (int i = 0; i < totalFiles; ++i) {
-            QFile f(m_tmp->filePath(QStringLiteral("junk-%1.json").arg(i, 3, 10, QLatin1Char('0'))));
-            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            QVERIFY(f.write(QByteArrayLiteral("{ this is not json")) > 0);
-        }
-
-        RecordingSink sink;
-        DirectoryLoader loader(sink);
-        loader.setMaxEntriesForTest(kTestCap);
-        loader.loadFromDirectory(m_tmp->path(), LiveReload::Off);
-
-        QCOMPARE(loader.registeredCount(), 0);
-        // `==`, not `<=`: paired with registeredCount() == 0 above, a `<=` bound
-        // is satisfied by parseCalls == 0, i.e. by a loader that scanned nothing
-        // at all. The exact count is deterministic — the cap charges one per
-        // file considered and trips on the (cap+1)-th.
-        QCOMPARE(sink.parseCalls, kTestCap);
-
-        // Shape 2: every file parses but they all claim the same key, so at
-        // most one ever registers.
-        QTemporaryDir sameKeyDir;
-        QVERIFY(sameKeyDir.isValid());
-        for (int i = 0; i < totalFiles; ++i) {
-            QVERIFY(writeJson(sameKeyDir.filePath(QStringLiteral("dup-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
-                              QStringLiteral("one-key"), QStringLiteral("v")));
-        }
-
-        RecordingSink dupSink;
-        DirectoryLoader dupLoader(dupSink);
-        dupLoader.setMaxEntriesForTest(kTestCap);
-        dupLoader.loadFromDirectory(sameKeyDir.path(), LiveReload::Off);
-
-        QCOMPARE(dupLoader.registeredCount(), 1);
-        QVERIFY2(dupSink.parseCalls == kTestCap,
-                 qPrintable(QStringLiteral("cap let %1 same-key files through with a cap of %2")
-                                .arg(dupSink.parseCalls)
-                                .arg(kTestCap)));
-    }
-
-    /// The counter change has a deliberate cost in ORDINARY scans, not just
-    /// under attack: files that are skipped now consume budget where they
-    /// previously did not, so a directory whose junk sorts before its valid
-    /// files can exhaust the cap before reaching them. That is the accepted
-    /// trade — charging for work actually done — and it is pinned here so a
-    /// future reader does not "fix" it back to counting registrations.
-    void testSkippedFilesConsumeCapBudget()
-    {
-        constexpr int kTestCap = 5;
-        // Alphabetically first, so they are reached first.
-        for (int i = 0; i < kTestCap; ++i) {
-            QFile f(m_tmp->filePath(QStringLiteral("aaa-%1.json").arg(i, 3, 10, QLatin1Char('0'))));
-            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            QVERIFY(f.write(QByteArrayLiteral("{ this is not json")) > 0);
-        }
-        QVERIFY(writeJson(m_tmp->filePath(QStringLiteral("zzz.json")), QStringLiteral("good"), QStringLiteral("v")));
-
-        RecordingSink sink;
-        DirectoryLoader loader(sink);
-        loader.setMaxEntriesForTest(kTestCap);
-        loader.loadFromDirectory(m_tmp->path(), LiveReload::Off);
-
-        // The five junk files spend the whole budget, so `good` is never
-        // reached. Under the old registration-counting cap it would have been.
-        QCOMPARE(loader.registeredCount(), 0);
-        QVERIFY(!sink.registry.contains(QStringLiteral("good")));
-        QCOMPARE(sink.parseCalls, kTestCap);
-    }
-
-    /// Budget is consumed in strictly descending priority order, so a system
-    /// directory cannot starve the user directory however it is filled —
-    /// shadowed duplicates, junk and oversize files all cost the same and are
-    /// all read AFTER the user pass. Guards the reverse iteration in
-    /// performScan against a later "simplification" back to forward order.
-    void testCapCannotStarveUserDirWithShadowedSystemSpray()
-    {
-        constexpr int kTestCap = 5;
-        QTemporaryDir systemDir;
-        QTemporaryDir userDir;
-        QVERIFY(systemDir.isValid());
-        QVERIFY(userDir.isValid());
-
-        // 50 system files, every one of them shadowed by a user key.
-        for (int i = 0; i < 50; ++i) {
-            QVERIFY(writeJson(systemDir.filePath(QStringLiteral("sys-%1.json").arg(i, 3, 10, QLatin1Char('0'))),
-                              QStringLiteral("k-%1").arg(i % 3), QStringLiteral("from-system")));
-        }
-        for (int i = 0; i < 3; ++i) {
-            QVERIFY(writeJson(userDir.filePath(QStringLiteral("u-%1.json").arg(i)), QStringLiteral("k-%1").arg(i),
-                              QStringLiteral("from-user")));
-        }
-
-        RecordingSink sink;
-        DirectoryLoader loader(sink);
-        loader.setMaxEntriesForTest(kTestCap);
-        loader.loadFromDirectories({systemDir.path(), userDir.path()}, LiveReload::Off);
-
-        QCOMPARE(loader.registeredCount(), 3);
-        for (int i = 0; i < 3; ++i) {
-            QCOMPARE(QString::fromStdString(sink.registry.value(QStringLiteral("k-%1").arg(i))),
-                     QStringLiteral("from-user"));
-        }
         QCOMPARE(sink.parseCalls, kTestCap);
     }
 

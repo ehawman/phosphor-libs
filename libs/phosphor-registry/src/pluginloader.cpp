@@ -8,6 +8,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QLoggingCategory>
 #include <QFileInfo>
 #include <QLibrary>
 #include <QLoggingCategory>
@@ -16,6 +17,13 @@
 #include <QStandardPaths>
 
 namespace PhosphorRegistry {
+
+namespace {
+// Own category, like every sibling scanner in phosphor-fsloader. Plugin load
+// failures are the noisiest path here and bare qCWarning(lcPluginLoader) left them
+// unfilterable, so an operator debugging one subsystem could not silence them.
+Q_LOGGING_CATEGORY(lcPluginLoader, "phosphorregistry.pluginloader")
+} // namespace
 
 // Hard cap on plugin subdirectories CONSIDERED per scan cycle, summed across
 // every plugin root. Same counted quantity as DirectoryLoader::kMaxEntries and
@@ -406,7 +414,7 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
     }
 
     if (capTripped) {
-        qWarning().noquote().nospace()
+        qCWarning(lcPluginLoader).noquote().nospace()
             << "PluginLoader: reached the per-cycle subdirectory cap (" << kMaxPluginSubdirsPerCycle
             << ") — later plugin directories were not scanned. Prune the plugin roots or raise the cap.";
         // A truncated enumeration is not evidence that anything was deleted, so
@@ -663,27 +671,6 @@ void PluginLoader::loadPluginFromDir(const QString& pluginDir, const Manifest& p
         if (shouldWarnForPluginDir(pluginDir)) {
             qCWarning(lcPluginLoader).noquote() << "PluginLoader: factory id" << factory->id()
                                                 << "does not match manifest id" << manifest.id << "from" << libraryPath;
-        }
-        factory.reset(); // runs custom deleter before .so unmap
-        if (!library->unload()) {
-            qCDebug(lcPluginLoader).noquote() << "PluginLoader: unload() returned false for" << libraryPath;
-        }
-        return;
-    }
-
-    // Checked for the same reason MetadataPackLoader::reconcile checks all
-    // three of its registerFactory calls: the registry's DuplicatePolicy is
-    // Reject, so an id already registered out-of-band (a built-in factory, a
-    // sibling loader) fails silently. Recording the plugin anyway would make
-    // loadedPluginIds() advertise a plugin the registry does not hold and,
-    // when the plugin dir later disappears, unloadPlugin would unregister a
-    // factory this loader never registered — evicting the out-of-band
-    // owner's factory. Abandon the load like the id-mismatch branch above.
-    if (!m_registry->registerFactory(factory)) {
-        if (shouldWarnForPluginDir(pluginDir)) {
-            qCWarning(lcPluginLoader).noquote()
-                << "PluginLoader: id" << manifest.id
-                << "is already registered (built-in or another loader); ignoring plugin at" << pluginDir;
         }
         factory.reset(); // runs custom deleter before .so unmap
         if (!library->unload()) {

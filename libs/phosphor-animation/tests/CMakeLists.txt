@@ -4,6 +4,7 @@
 # PhosphorAnimation unit tests. Headless — uses offscreen QPA.
 
 find_package(Qt6 REQUIRED COMPONENTS Test Quick)
+find_program(_pz_dbus_run_session dbus-run-session)
 
 include(${CMAKE_SOURCE_DIR}/cmake/PhosphorTestIsolation.cmake)
 
@@ -22,13 +23,20 @@ function(pa_add_test _name)
             PhosphorAnimation::PhosphorAnimation
     )
     add_test(NAME ${_name} COMMAND ${_name})
-    phosphor_apply_test_isolation(${_name})
-    # APPEND, never PROPERTIES ENVIRONMENT: a plain set would replace the
-    # XDG sandbox phosphor_apply_test_isolation just installed.
-    phosphor_append_test_environment(${_name}
-        "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphoranimation.*.debug=false")
-    set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation")
+    # D-Bus isolation, matching tests/unit/CMakeLists.txt's block. Nothing here
+    # touches D-Bus today, but the isolation is a repo-wide invariant: a future
+    # test added through this helper that DID reach the stock session bus would
+    # activate the installed daemon, which then holds the test's stdout pipe
+    # open and hangs ctest after the test passes.
+    if(_pz_dbus_run_session AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+        set_target_properties(${_name} PROPERTIES
+            TEST_LAUNCHER
+            "${_pz_dbus_run_session};--config-file=${CMAKE_SOURCE_DIR}/tests/unit/test-session-bus.conf;--")
+    endif()
+    set_tests_properties(${_name} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_LOGGING_RULES=phosphoranimation.debug=false"
+        LABELS "phosphoranimation"
+    )
 endfunction()
 
 # ---- Core motion runtime tests ----

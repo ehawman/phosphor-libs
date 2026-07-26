@@ -598,23 +598,14 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
         }
 
         // Symlinked pack directories are FOLLOWED, with no canonical-
-        // containment check. Symlinking a pack directory out of a dotfiles repo
-        // or a shared drive is the normal way people manage them, and the
-        // threat model here is same-user: anything a symlink reaches, the user
-        // could have copied in.
-        //
-        // This is NOT the claim that a pack is inert. Every production consumer
-        // is a shader registry, and a pack's metadata NAMES source files that
-        // are compiled and run on the GPU — so the containment that matters is
-        // on the paths a pack DECLARES, not on the directory it was found
-        // through, and it belongs in the parser that resolves them.
-        // PluginLoader is the counter-example in this library and uses
-        // QDir::NoSymLinks, because a plugin subdir leads to a dlopen.
+        // containment check, for the same reason JsonScanStrategy follows
+        // symlinked `*.json` (see the note there): a pack is parsed data behind
+        // a size cap rather than executed code, and symlinking a pack directory
+        // out of a dotfiles repo or a shared drive is the normal way people
+        // manage them. PluginLoader is the counter-example in this library and
+        // uses QDir::NoSymLinks, because a plugin subdir leads to a dlopen.
         const QStringList subdirs = dirObj.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QString& subdir : subdirs) {
-            if (m_subdirSkip && m_subdirSkip(subdir)) {
-                continue;
-            }
             // Per-rescan DoS guard, counting subdirs considered rather than
             // entries registered. Reverse-iteration scans user-first /
             // system-last, so cap-trip drops *system* overflow rather than
@@ -624,11 +615,21 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
             // list is the other unbounded quantity here, and a spray of
             // broken packs that never register would otherwise grow it until
             // the inotify per-user watch limit is exhausted.
+            //
+            // Also before the skip predicate, so a skipped subdir is still
+            // CHARGED. Every sibling scanner charges before its own first
+            // filter, for the same reason: a caller-supplied predicate that
+            // inspects the name is work a spray can buy, and "considered" has
+            // to mean every entry the loop reaches or the cap bounds something
+            // other than what its docs claim.
             if (subdirsConsidered >= m_maxEntries) {
                 capTripped = true;
                 break;
             }
             ++subdirsConsidered;
+            if (m_subdirSkip && m_subdirSkip(subdir)) {
+                continue;
+            }
 
             const QString subdirPath = dirObj.filePath(subdir);
             const QString metadataPath = subdirPath + QStringLiteral("/metadata.json");

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <optional>
 
 namespace PhosphorAnimation {
 
@@ -142,22 +143,8 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
     const auto numericField = [&obj](const char* key) -> std::optional<qreal> {
         const QJsonValue v = obj.value(QLatin1String(key));
         if (!v.isDouble()) {
-            // Rate-limited for the same reason the unknown-sequenceMode warning
-            // is, and against a worse trigger rate: `Settings::animationProfile()`
-            // routes through here with no cache and the daemon republishes on the
-            // settings slider's drag path, so one hand-edited value would
-            // otherwise emit this tens of times a second for the length of a drag.
-            if (shouldWarnOnce(fieldWarnKey(key, "type") + QByteArray::number(int(v.type())))) {
-                // The consequence is per-field, not universal: three of the four
-                // numeric fields are left UNSET and inherit, but `sequenceMode`
-                // substitutes an engaged default and so BLOCKS inheritance (see
-                // Profile.h). Saying "will be inherited" for that one told the
-                // user the opposite of what the parse does.
-                qCWarning(lcProfile).nospace()
-                    << "Profile::fromJson: ignoring non-numeric " << key << " (type=" << v.type() << ") — "
-                    << (qstrcmp(key, JsonFieldSequenceMode) == 0 ? "the field will be pinned to the library default"
-                                                                 : "the field will be inherited");
-            }
+            qCWarning(lcProfile).nospace() << "Profile::fromJson: ignoring non-numeric " << key << " (type=" << v.type()
+                                           << ") — the field will be inherited";
             return std::nullopt;
         }
         return v.toDouble();
@@ -215,28 +202,20 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
     }
 
     if (obj.contains(QLatin1String(JsonFieldDuration))) {
-        // A non-numeric value returns nullopt and has ALREADY been reported by
-        // numericField, so the range check below runs only for real numbers. A
-        // second "rejecting duration nan" line would name a value the file
-        // never contained.
-        if (const std::optional<qreal> value = numericField(JsonFieldDuration)) {
-            const qreal raw = *value;
-            // Reject NaN / infinity / non-positive / absurdly-large values.
-            // The downstream qRound() into int and QQuickPropertyAnimation::
-            // setDuration(int) have no tolerance for these — NaN rounds to
-            // UB, negatives are silently treated as 0, and large doubles
-            // overflow the int conversion. Leaving the field unset makes
-            // `effectiveDuration()` substitute the library default, which
-            // is the correct fallback for garbage input.
-            if (!std::isfinite(raw) || raw <= 0.0 || raw > Profile::MaxDurationMs) {
-                if (shouldWarnOnce(fieldWarnKey(JsonFieldDuration, "range"))) {
-                    qCWarning(lcProfile).nospace() << "Profile::fromJson: rejecting duration " << raw
-                                                   << " (expected 0 < duration <= " << Profile::MaxDurationMs
-                                                   << " ms) — library default will apply";
-                }
-            } else {
-                p.duration = raw;
-            }
+        const qreal raw = numericField(JsonFieldDuration).value_or(std::numeric_limits<qreal>::quiet_NaN());
+        // Reject NaN / infinity / non-positive / absurdly-large values.
+        // The downstream qRound() into int and QQuickPropertyAnimation::
+        // setDuration(int) have no tolerance for these — NaN rounds to
+        // UB, negatives are silently treated as 0, and large doubles
+        // overflow the int conversion. Leaving the field unset makes
+        // `effectiveDuration()` substitute the library default, which
+        // is the correct fallback for garbage input.
+        if (!std::isfinite(raw) || raw <= 0.0 || raw > Profile::MaxDurationMs) {
+            qCWarning(lcProfile).nospace()
+                << "Profile::fromJson: rejecting duration " << raw
+                << " (expected 0 < duration <= " << Profile::MaxDurationMs << " ms) — library default will apply";
+        } else {
+            p.duration = raw;
         }
     }
     if (obj.contains(QLatin1String(JsonFieldMinDistance))) {
@@ -246,7 +225,7 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // serializer that emitted the integer as a JSON Number would
         // silently fall back to the library default. Route through
         // toDouble() and round to int so `5.0` and `5` both produce 5.
-        const qreal rawDouble = obj.value(QLatin1String(JsonFieldMinDistance)).toDouble(DefaultMinDistance);
+        const qreal rawDouble = numericField(JsonFieldMinDistance).value_or(std::numeric_limits<qreal>::quiet_NaN());
         // Negative minDistance would make the distance-skip check
         // trivially true for every animation (no real distance is
         // less than a negative threshold), effectively disabling the
@@ -271,8 +250,10 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // toDouble + qRound (not toInt): handles `0.0` from non-C++
         // serializers without falling back to the toInt(default) path.
         // Same rationale as minDistance / staggerInterval.
-        const qreal rawDouble =
-            obj.value(QLatin1String(JsonFieldSequenceMode)).toDouble(static_cast<int>(DefaultSequenceMode));
+        // A non-number lands on NaN, which fails the roundable test below and
+        // takes the substituting branch — sequenceMode keeps its documented
+        // engaged-default behaviour rather than being left unset.
+        const qreal rawDouble = numericField(JsonFieldSequenceMode).value_or(std::numeric_limits<qreal>::quiet_NaN());
         // Range-checked as well as finiteness-checked, like the minDistance and
         // staggerInterval branches: `std::isfinite` alone still admits 1e300,
         // and `qRound` on a value outside the int range is undefined behaviour.
@@ -328,13 +309,9 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // toDouble + qRound (not toInt): a JSON Number written as `30.0`
         // by a non-C++ serializer round-trips as 30 instead of falling
         // back to the toInt(default) path. Same shape as minDistance.
-        const std::optional<qreal> staggerValue = numericField(JsonFieldStaggerInterval);
-        const qreal rawDouble = staggerValue.value_or(std::numeric_limits<qreal>::quiet_NaN());
-        if (!staggerValue) {
-            // Same as minDistance above: already reported, and the range branch
-            // would name a `nan` the file never contained.
-        } else if (!std::isfinite(rawDouble) || rawDouble < 0.0
-                   || rawDouble > static_cast<qreal>(MaxStaggerIntervalMs)) {
+        const qreal rawDouble =
+            numericField(JsonFieldStaggerInterval).value_or(std::numeric_limits<qreal>::quiet_NaN());
+        if (!std::isfinite(rawDouble) || rawDouble < 0.0 || rawDouble > static_cast<qreal>(MaxStaggerIntervalMs)) {
             // Negative stagger would make every cascade element fire
             // immediately (its scheduled-start would already be in the
             // past), erasing the cascade visual. An hour-plus stagger

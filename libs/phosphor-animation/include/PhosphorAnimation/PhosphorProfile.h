@@ -38,27 +38,8 @@ namespace PhosphorAnimation {
  *     effective*`). Unset fields read back as their library default.
  *   - Writing a property engages the optional when the value validates, so
  *     the field becomes "explicitly set". A write that FAILS validation
- *     disengages it instead, which is one of two QML-reachable ways to return a
+ *     disengages it instead, which is the only QML-reachable way to return a
  *     field to "unset" (from C++, call `Profile::*.reset()` directly).
- *     `presetName` is the exception on this bullet too: its setter validates
- *     nothing and always engages, so QML has NO path back to "unset" for it,
- *     and reads cannot tell unset from engaged-empty (both return ""). A QML
- *     read-modify-write of a profile therefore converts an inherited
- *     presetName into an explicit empty override — acceptable because the
- *     field is a display label, but load-bearing on the C++ side where
- *     engaged-empty blocks tree inheritance (Profile::toJson emits it).
- *
- * `curve` is the exception to BOTH bullets, because there is no
- * `Profile::effectiveCurve()`:
- *
- *   - Reading it when unset returns a NULL `PhosphorCurve`, NOT the library
- *     default. `isNull()` is true and `typeId` is empty on a fresh gadget; the
- *     OutCubic default is substituted later, by `withDefaults()` and by
- *     consumers. Check `isNull()` rather than assuming a curve is there.
- *   - Assigning a default-constructed `PhosphorCurve` disengages it, which is
- *     the second way to reach "unset" from QML — and `setCurve` is also the one
- *     setter that applies no validation at all, since a curve handle is either
- *     a valid curve or null.
  *
  * This matches how plugin authors typically use `PhosphorProfile`:
  * construct a compile-time literal with every field they care about,
@@ -124,10 +105,6 @@ public:
     // with the offending value because it is parsing a file a user hand-edited,
     // whereas this is a programming error in the calling script and the value
     // is visible in the script itself.
-    //
-    // `setCurve` is outside all of the above: a `PhosphorCurve` is either a
-    // valid curve handle or null, so there is nothing to range-check. Assigning
-    // a null one DISENGAGES the field rather than rejecting anything.
 
     PhosphorCurve curve() const
     {
@@ -170,11 +147,13 @@ public:
     }
     void setSequenceMode(SequenceMode mode)
     {
-        // Validated like its scalar siblings. A QML script can assign any int
-        // to a Q_ENUM property, and an unknown enumerator stored here would be
-        // returned verbatim by `effectiveSequenceMode()` and serialized by
-        // `toJson()`, so the wrapper would emit a blob its own `fromJson`
-        // rejects on the next read.
+        // Validated like its scalar siblings, and like them a rejection leaves
+        // the field unset rather than substituting an engaged default the way
+        // `Profile::fromJson` does (see the block comment above for why the two
+        // differ). A QML script can assign any int to a Q_ENUM property, and an
+        // unknown enumerator stored here would be returned verbatim by
+        // `effectiveSequenceMode()` and serialized by `toJson()`, so the wrapper
+        // would emit a blob its own `fromJson` rejects on the next read.
         const int raw = static_cast<int>(mode);
         if (raw != static_cast<int>(PhosphorAnimation::SequenceMode::AllAtOnce)
             && raw != static_cast<int>(PhosphorAnimation::SequenceMode::Cascade)) {

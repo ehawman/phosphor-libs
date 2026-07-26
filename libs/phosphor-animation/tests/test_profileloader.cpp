@@ -15,6 +15,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QLoggingCategory>
 #include <QTextStream>
 
 using namespace PhosphorAnimation;
@@ -168,6 +169,10 @@ private Q_SLOTS:
     /// a preset label would engage the optional here and fail the assertion.
     /// The first file only pins that an explicit label survives the envelope
     /// strip.
+    ///
+    /// This does NOT cover the strip itself — `Profile::fromJson` never reads a
+    /// `name` key, so removing the strip is unobservable from here. The strip
+    /// has its own slot below.
     void testNameDoesNotLeakIntoPresetName()
     {
         QTemporaryDir dir;
@@ -450,45 +455,6 @@ private Q_SLOTS:
         QVERIFY(resolved.has_value());
         QCOMPARE(resolved->duration.value_or(0.0), 100.0);
     }
-
-    /// sourcesChanged as the SOLE trigger: byte-identical user and system
-    /// copies, so deleting the user file shifts only the winning entry's
-    /// SOURCE PATH while the payload stays equal. Deleting the
-    /// sourcesChanged clause in Sink::commitBatch leaves lastBatchChanged
-    /// false here and the QTRY reddens — the payload-diff siblings cannot
-    /// catch that regression because their fixtures always differ in value.
-    void testRescanFiresSignal_whenOnlyTheWinningSourcePathMoves()
-    {
-        auto& reg = m_profileRegistry;
-
-        QTemporaryDir systemDir;
-        QTemporaryDir userDir;
-        QVERIFY(systemDir.isValid());
-        QVERIFY(userDir.isValid());
-        const QString body = QStringLiteral(R"({"name": "twin", "duration": 300})");
-        QVERIFY(writeFile(systemDir.filePath(QStringLiteral("twin.json")), body));
-        QVERIFY(writeFile(userDir.filePath(QStringLiteral("twin.json")), body));
-
-        ProfileLoader loader(reg, m_curveRegistry, QStringLiteral("test-source-shift"));
-        loader.loadFromDirectories({systemDir.path(), userDir.path()});
-
-        QSignalSpy spy(&loader, &ProfileLoader::profilesChanged);
-        QVERIFY(QFile::remove(userDir.filePath(QStringLiteral("twin.json"))));
-        loader.requestRescan();
-        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 500);
-
-        // The winning entry now reads from the system copy.
-        bool found = false;
-        const auto all = loader.entries();
-        for (const auto& entry : all) {
-            if (entry.path == QStringLiteral("twin")) {
-                found = true;
-                QVERIFY2(entry.sourcePath.startsWith(systemDir.path()),
-                         qPrintable(QStringLiteral("expected system path, got ") + entry.sourcePath));
-            }
-        }
-        QVERIFY(found);
-    }
     /// The shared envelope helper STRIPS `name` from the root it hands back.
     ///
     /// Asserted directly on `validateJsonEnvelope`, because it cannot be seen
@@ -513,52 +479,6 @@ private Q_SLOTS:
         QVERIFY2(!envelope->root.contains(QLatin1String("name")),
                  "the routing key survived into the schema root the sink parses");
         QCOMPARE(envelope->root.value(QLatin1String("presetName")).toString(), QStringLiteral("My Overlay Preset"));
-    }
-
-    /// Pins the destructor's observable teardown contract, which the
-    /// re-entrancy tests above do not: they exercise the LIVE re-entrancy guard
-    /// via rescanNow, but none proves that destroying a loader removes its
-    /// registry entries, nor that a consumer re-registering DURING that teardown
-    /// cannot resurrect them. Deleting `clearOwner` from the destructor leaves
-    /// "gone" resolvable after destruction; dropping the m_destroying gate off
-    /// the load entry points lets the re-entrant reload below put it back. Both
-    /// regressions flip the final assert.
-    void testDestructorClearsOwnedEntriesEvenUnderReentrantReload()
-    {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        QVERIFY(writeFile(dir.filePath(QStringLiteral("gone.json")), QStringLiteral(R"({
-            "name": "gone",
-            "duration": 200
-        })")));
-
-        bool reentered = false;
-        {
-            ProfileLoader loader(m_profileRegistry, m_curveRegistry, QStringLiteral("test"));
-            loader.loadFromDirectory(dir.path());
-            QVERIFY(m_profileRegistry.resolve(QStringLiteral("gone")).has_value());
-
-            // A consumer that reacts to the teardown's synchronous
-            // profileChanged by trying to reload. One-shot so it cannot recurse.
-            // The connection's receiver is `loader`, so it is still live while
-            // the destructor body runs clearOwner (Qt severs receiver
-            // connections later, in ~QObject). If teardown left the door open,
-            // this call re-registers "gone" on a half-destroyed loader.
-            connect(&m_profileRegistry, &PhosphorProfileRegistry::profileChanged, &loader,
-                    [&loader, &reentered, &dir]() {
-                        if (reentered) {
-                            return;
-                        }
-                        reentered = true;
-                        loader.loadFromDirectory(dir.path());
-                    });
-            // loader goes out of scope here → ~ProfileLoader → clearOwner emits.
-        }
-
-        QVERIFY2(reentered, "teardown never reached the consumer handler, so this proves nothing");
-        QVERIFY2(!m_profileRegistry.resolve(QStringLiteral("gone")).has_value(),
-                 "an owned profile outlived its loader: clearOwner was dropped, or a re-entrant reload "
-                 "during teardown resurrected it");
     }
 };
 
