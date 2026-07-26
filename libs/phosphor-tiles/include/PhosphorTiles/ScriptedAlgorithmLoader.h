@@ -88,9 +88,7 @@ public:
      * Rescans every algorithm directory and diffs the result against the
      * previous scan: unchanged files keep their existing registry entry, new
      * and edited ones are (re)built, and entries whose file disappeared are
-     * unregistered. No registry entry is dropped up front — the loader's own
-     * tracking maps are rebuilt from scratch each scan and the stale sweep runs
-     * at the end.
+     * unregistered. Nothing is cleared up front.
      *
      * Directories are iterated USER-FIRST with first-registration-wins on
      * script ID, which is what produces `user > sys-highest > … > sys-lowest`.

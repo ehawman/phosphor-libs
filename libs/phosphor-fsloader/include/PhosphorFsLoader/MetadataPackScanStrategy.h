@@ -37,7 +37,7 @@ namespace PhosphorFsLoader {
  *
  * Owns the cross-cutting scaffolding all three pack registries
  * (`PhosphorShaders::ShaderRegistry`, `PhosphorAnimationShaders::AnimationShaderRegistry`
- * and `PhosphorSurfaceShaders::SurfaceShaderRegistry`) were duplicating verbatim:
+ * and `PhosphorSurface::SurfaceShaderRegistry`) were duplicating verbatim:
  *
  *   1. Reverse-iterate `directoriesInScanOrder` (the canonical
  *      `[lowest-priority, ..., highest-priority]` shape from
@@ -133,10 +133,13 @@ namespace PhosphorFsLoader {
  *   - `OnCommit` — invoked synchronously inside `performScan` after the
  *     fresh map has replaced the prior one, AND ONLY WHEN the SHA-1
  *     signature differs. The consumer wires its content-changed signal
- *     in here. NOT invoked when the signature is unchanged, which covers
- *     the no-content baseline: repeated empty scans over the same watch set
- *     do not fire. An empty scan whose WATCH set changed still fires — see
- *     the known wrinkle above.
+ *     in here. `changed` is `isFirstScan ? !fresh.isEmpty() : signature !=
+ *     m_lastSignature`, so: a FIRST scan that found nothing never fires (the
+ *     no-content baseline, and note this comes from the isFirstScan branch,
+ *     not from signature equality — the SHA-1 of nothing does differ from the
+ *     empty seed); a later scan fires whenever the signature moved, including
+ *     one that drops to an empty result, and including one whose result set is
+ *     unchanged but whose WATCH set moved — see the known wrinkle above.
  *
  * ## API choice — why a class template over a virtual interface
  *
@@ -348,8 +351,9 @@ public:
      * rescan — the new value takes effect on the next scan, whenever
      * that fires. Production consumers reach the strategy through
      * `PhosphorRegistry::MetadataPackLoader::setUserPath`, which forwards the
-     * value and then runs a synchronous `rescanNow()`, so existing pack
-     * classifications refresh immediately. Direct strategy access (e.g. tests
+     * value and then runs a synchronous `rescanNow()` — but only when the value
+     * actually changed AND at least one search path is registered, so setting
+     * the user path before any registration does not rescan either. Direct strategy access (e.g. tests
      * using `static_cast<ScanStrategy*>(strategy())`) bypasses that
      * orchestration; pair the call with an explicit
      * `WatchedDirectorySet::rescanNow()` if immediate reclassification
