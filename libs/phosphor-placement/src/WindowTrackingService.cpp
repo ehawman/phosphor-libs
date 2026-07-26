@@ -23,7 +23,6 @@
 namespace PhosphorPlacement {
 
 WindowTrackingService::WindowTrackingService(PhosphorZones::LayoutRegistry* layoutManager,
-                                             PhosphorZones::IZoneDetector* zoneDetector,
                                              PhosphorScreens::ScreenManager* screenManager,
                                              PhosphorWorkspaces::VirtualDesktopManager* vdm,
                                              IGeometryResolver* geometryResolver, PlacementConfig config,
@@ -36,10 +35,6 @@ WindowTrackingService::WindowTrackingService(PhosphorZones::LayoutRegistry* layo
     , m_screenManager(screenManager)
 {
     Q_ASSERT(layoutManager);
-    // The detector parameter is a wiring sanity check only — zone resolution
-    // moved into the engines, so the service keeps no member for it.
-    Q_ASSERT(zoneDetector);
-    Q_UNUSED(zoneDetector)
 
     // No save timer here: the service is an in-memory state manager whose
     // persistence is driven by the WindowTrackingAdaptor's dirty-mask

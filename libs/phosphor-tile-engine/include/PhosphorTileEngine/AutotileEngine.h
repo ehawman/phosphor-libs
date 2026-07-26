@@ -133,7 +133,7 @@ public:
      * pruneStatesForDesktop(). The m_states map itself stays private; per-screen
      * lookup is available through tilingStateForScreen(screenId). (Design notes
      * on why the older screenStates() accessor was removed live above the
-     * definition in AutotileEngine.cpp.)
+     * definition in src/autotileengine/algorithm_state.cpp.)
      */
     QSet<int> desktopsWithActiveState() const override;
 
@@ -357,14 +357,11 @@ public:
     void pruneStatesForActivities(const QStringList& validActivities) override;
 
     /**
-     * @brief Prune PhosphorTiles::TilingState entries for a permanently removed monitor
-     *
-     * Removes every state whose key.screenId belongs to the removed physical
-     * monitor (including its virtual sub-screens), plus their tuned-flag /
-     * script-stash / scheduling / context residue. updateAutotileScreens only
-     * tears down the CURRENT (desktop, activity) context, so without this the
-     * removed monitor's other contexts' states leak for the session. Mirrors
-     * SnapEngine::pruneStatesForRemovedScreen.
+     * Prune every TilingState (all desktops/activities) whose screen is the
+     * removed physical output or one of its virtual sub-screens.
+     * updateEngineScreens only reaps CURRENT-context states, so without
+     * this the sibling-context states of an unplugged monitor would leak
+     * and resurface ghost tiles when the connector returns.
      */
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
 
