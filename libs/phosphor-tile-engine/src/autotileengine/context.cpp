@@ -551,7 +551,7 @@ void AutotileEngine::setAutotileScreens(const QSet<QString>& screens)
             m_userTunedMasterCount.remove(key);
         });
     // Clean up reverse-map entries for released windows BEFORE emitting the
-    // signal. Signal handlers (the daemon's windowsReleased lambda) check zone
+    // signal. Signal handlers (the daemon's handleEngineWindowsReleased) check zone
     // assignments and floating state — stale mappings would cause them to see
     // phantom candidates.
     for (const QString& windowId : std::as_const(releasedWindows)) {
