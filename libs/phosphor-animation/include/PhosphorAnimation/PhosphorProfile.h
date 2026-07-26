@@ -170,13 +170,11 @@ public:
     }
     void setSequenceMode(SequenceMode mode)
     {
-        // Validated like its scalar siblings, and like them a rejection leaves
-        // the field unset rather than substituting an engaged default the way
-        // `Profile::fromJson` does (see the block comment above for why the two
-        // differ). A QML script can assign any int to a Q_ENUM property, and an
-        // unknown enumerator stored here would be returned verbatim by
-        // `effectiveSequenceMode()` and serialized by `toJson()`, so the wrapper
-        // would emit a blob its own `fromJson` rejects on the next read.
+        // Validated like its scalar siblings. A QML script can assign any int
+        // to a Q_ENUM property, and an unknown enumerator stored here would be
+        // returned verbatim by `effectiveSequenceMode()` and serialized by
+        // `toJson()`, so the wrapper would emit a blob its own `fromJson`
+        // rejects on the next read.
         const int raw = static_cast<int>(mode);
         if (raw != static_cast<int>(PhosphorAnimation::SequenceMode::AllAtOnce)
             && raw != static_cast<int>(PhosphorAnimation::SequenceMode::Cascade)) {

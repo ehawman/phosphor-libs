@@ -168,10 +168,6 @@ private Q_SLOTS:
     /// a preset label would engage the optional here and fail the assertion.
     /// The first file only pins that an explicit label survives the envelope
     /// strip.
-    ///
-    /// This does NOT cover the strip itself — `Profile::fromJson` never reads a
-    /// `name` key, so removing the strip is unobservable from here. The strip
-    /// has its own slot below.
     void testNameDoesNotLeakIntoPresetName()
     {
         QTemporaryDir dir;

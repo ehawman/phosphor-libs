@@ -423,6 +423,14 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
         return watchedFiles;
     }
 
+    // Prune the warn-once latches to the directories that still exist. A
+    // successful load clears them, but a directory that is broken and then
+    // deleted (or renamed on each dev iteration) would otherwise leave its
+    // path in the set for the process lifetime. Only safe on a complete
+    // enumeration, which is why it sits below the cap-tripped early return.
+    m_warnedPluginDirs.intersect(consideredDirs);
+    m_warnedMultiSoDirs.intersect(consideredDirs);
+
     // Anything in m_plugins not in discoveredIds was removed from
     // disk — unregister it from the registry. The QLibrary stays
     // pinned so existing widgets from the now-gone factory keep

@@ -261,6 +261,10 @@ private Q_SLOTS:
         // Nothing parses, so nothing registers either way — that is precisely
         // why a registration count could not see this.
         QCOMPARE(strategy.size(), 0);
+        // Exact equality works as a proxy for "subdirs considered" because each
+        // broken subdir here HAS a metadata.json, so it contributes exactly one
+        // watch path. A subdir with no metadata.json contributes the directory
+        // instead (see testSubdirWithoutMetadataIsWatched), still one entry.
         QVERIFY2(adapter.lastWatches.size() == kCap,
                  qPrintable(QStringLiteral("cap let %1 broken subdirs arm a watch with a cap of %2")
                                 .arg(adapter.lastWatches.size())
@@ -419,10 +423,10 @@ private Q_SLOTS:
         // Same construction, and the same reason, as
         // `test_directoryloader.cpp::testOversizedFileIsSkipped`.
         QJsonObject bigObj;
-        bigObj.insert(QStringLiteral("id"), QStringLiteral("big-pkg"));
-        bigObj.insert(QStringLiteral("score"), 0);
+        bigObj.insert(QLatin1String("id"), QStringLiteral("big-pkg"));
+        bigObj.insert(QLatin1String("score"), 0);
         const qint64 cap = DirectoryLoader::kMaxFileBytes;
-        bigObj.insert(QStringLiteral("pad"), QString(static_cast<int>(cap), QLatin1Char('x')));
+        bigObj.insert(QLatin1String("pad"), QString(static_cast<int>(cap), QLatin1Char('x')));
         const QByteArray oversize = QJsonDocument(bigObj).toJson(QJsonDocument::Compact);
         QVERIFY(oversize.size() > cap);
         QVERIFY(writeFile(pkgDir + QStringLiteral("/metadata.json"), oversize));
@@ -443,9 +447,6 @@ private Q_SLOTS:
         QVERIFY(!strategy.contains(QStringLiteral("big-pkg")));
     }
 
-    /// Between scans, removing one pack's `metadata.json` purges that
-    /// id from the next scan's accessor and the change-only emit
-    /// callback fires (the signature now differs).
     /// A subdirectory with no `metadata.json` yet is watched via the DIRECTORY,
     /// because `QFileSystemWatcher` cannot watch a file that does not exist. Only
     /// the registered search paths get directory watches, so without this a
@@ -476,6 +477,9 @@ private Q_SLOTS:
                  "a subdir with no metadata.json is not watched, so its metadata landing fires nothing");
     }
 
+    /// Between scans, removing one pack's `metadata.json` purges that
+    /// id from the next scan's accessor and the change-only emit
+    /// callback fires (the signature now differs).
     void testStaleEntryPurgeOnRescan()
     {
         const QString dir = m_tmp->filePath(QStringLiteral("d"));
@@ -637,9 +641,9 @@ private Q_SLOTS:
         // FakePayload field to record the parsed value) but the
         // contributor below does NOT fingerprint.
         QJsonObject obj;
-        obj.insert(QStringLiteral("id"), QStringLiteral("pkg-a"));
-        obj.insert(QStringLiteral("score"), 0);
-        obj.insert(QStringLiteral("displayName"), QStringLiteral("First"));
+        obj.insert(QLatin1String("id"), QStringLiteral("pkg-a"));
+        obj.insert(QLatin1String("score"), 0);
+        obj.insert(QLatin1String("displayName"), QStringLiteral("First"));
         QVERIFY(
             writeFile(pkgDir + QStringLiteral("/metadata.json"), QJsonDocument(obj).toJson(QJsonDocument::Compact)));
 

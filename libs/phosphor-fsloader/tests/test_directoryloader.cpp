@@ -219,7 +219,11 @@ private Q_SLOTS:
         loader.setDebounceIntervalForTest(1);
         QCOMPARE(loader.loadFromDirectory(m_tmp->path(), LiveReload::On), 0);
 
-        // Spy BEFORE the trigger, per this file's convention.
+        // Spy BEFORE the trigger. Several slots below attach theirs after, and
+        // are safe because no event loop spins in between so the queued
+        // directoryChanged cannot be delivered early. Here the debounce is 1 ms
+        // and the trigger is a real file write, so the margin is not worth
+        // relying on.
         QSignalSpy spy(&loader, &DirectoryLoader::entriesChanged);
 
         // Rewrite the SAME path as valid JSON. No directory entry is created or
@@ -353,15 +357,11 @@ private Q_SLOTS:
     {
         RecordingSink sink;
         DirectoryLoader loader(sink);
-        // 50 ms, and the writes are SPACED with an event-loop spin between
-        // them. Both halves matter. Written back to back with no spin, all
-        // three land before QFileSystemWatcher reads the directory even once,
-        // so it delivers a single directoryChanged and the burst is coalesced
-        // by the watcher rather than by the debounce — the slot then passes
-        // identically with the debounce removed entirely, which is what it is
-        // supposed to detect. Spinning between the writes forces three separate
-        // deliveries, so only the debounce can collapse them, and 50 ms is wide
-        // enough to still cover all three.
+        // 50 ms rather than the 1 ms the other live-reload slots use: this one
+        // asserts that three writes COALESCE, so the window has to comfortably
+        // outlast the gap between the watcher's reads of them. At 1 ms the
+        // timer can fire between the first event and the other two and split
+        // the burst into two commits.
         loader.setDebounceIntervalForTest(50);
         loader.loadFromDirectory(m_tmp->path(), LiveReload::On);
         const int baseline = sink.commitCount;
@@ -374,6 +374,7 @@ private Q_SLOTS:
                               QStringLiteral("burst-%1").arg(i), QStringLiteral("v")));
         }
 
+        QSignalSpy spy(&loader, &DirectoryLoader::entriesChanged);
         QVERIFY(spy.wait(2000));
 
         QCOMPARE(sink.commitCount, baseline + 1);
