@@ -106,33 +106,21 @@ namespace {
 /// refusing separators. A name that does not exist yet resolves lexically, so a
 /// pack referencing a file it does not ship is still rejected later by the
 /// existence checks rather than here.
-///
-/// @p policy defaults to `Reject`, which is right for everything a PACK FILE
-/// declares: a pack ships its own assets, so an absolute path can only be a
-/// mistake or an escape. Only a value the USER supplied at runtime (a file
-/// picker, D-Bus) may pass `Trust`.
-QString resolveWithinPack(const QDir& dir, const QString& declaredName,
-                          PhosphorFsLoader::AbsolutePathPolicy policy = PhosphorFsLoader::AbsolutePathPolicy::Reject)
+QString resolveWithinPack(const QDir& dir, const QString& declaredName)
 {
-    // An empty declared name is ABSENT, not an escape. `toString(default)` hands
-    // back an explicit `""` rather than the default (an empty string IS a
-    // string), so without this the guard refused it and warned "declared a path
-    // outside its own directory: ''", which points the pack author at the wrong
-    // problem. Both callers now schema-gate first (minLength 1), so this is
-    // pure belt-and-braces for any future gate-free caller.
     if (declaredName.isEmpty()) {
         return {};
     }
-    // Delegates to the shared guard rather than hand-rolling a fifth copy: a
-    // lexical-only check (which this was) misses a symlink inside the pack
-    // pointing out of it, and mixing canonical with lexical fails open.
-    const auto resolved = PhosphorFsLoader::resolveWithinDirectory(declaredName, dir.absolutePath(), policy);
-    if (!resolved) {
+    const QString candidate = dir.filePath(declaredName);
+    const QString packRoot = QDir::cleanPath(dir.absolutePath());
+    const QString resolved = QDir::cleanPath(QDir(dir).absoluteFilePath(declaredName));
+    if (resolved != packRoot && !resolved.startsWith(packRoot + QLatin1Char('/'))) {
         qCWarning(lcShaderRegistry) << "Shader pack declared a path outside its own directory:" << declaredName << "in"
-                                    << dir.absolutePath() << "— ignoring";
+                                    << packRoot << "— ignoring";
         return {};
     }
-    return *resolved;
+    Q_UNUSED(candidate)
+    return resolved;
 }
 
 ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const QJsonObject& root)
@@ -156,16 +144,6 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
     // Fragment shader path (default: effect.frag).
     const QString fragShaderName = root.value(QLatin1String("fragmentShader")).toString(QStringLiteral("effect.frag"));
     info.sourcePath = resolveWithinPack(dir, fragShaderName);
-    // Set the URL here in the SHARED parser (not only on the live parseShader
-    // path), so parsePackMetadata's returned ShaderInfo is isValid() for a
-    // well-formed pack. Without it the offline info was always !isValid()
-    // (isValid requires a valid shaderUrl), which made the validator's
-    // parse-success assertion tautological and would silently reject every
-    // pack for any future caller that gated on isValid(). A missing frag is
-    // still rejected by parseShader's own QFile::exists check downstream.
-    if (!info.sourcePath.isEmpty()) {
-        info.shaderUrl = QUrl::fromLocalFile(info.sourcePath);
-    }
     // Vertex shader: explicit metadata declaration, per-shader zone.vert, or empty
     // (ZoneShaderItem falls back to the shared zone.vert from search paths at render time).
     const QString vertShaderName = root.value(QLatin1String("vertexShader")).toString();
@@ -201,19 +179,8 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
         for (int i = 0; i < qMin(bufferShadersArray.size(), kMaxBufferPasses); ++i) {
             const QString name = bufferShadersArray.at(i).toString();
             const QString resolved = resolveWithinPack(dir, name);
-            if (resolved.isEmpty()) {
-                // The whole list goes, and multipass with it. These entries are
-                // POSITIONALLY aligned with the per-buffer wrap/filter overrides
-                // read below, so silently compacting one out would shift every
-                // later override onto the wrong buffer and corrupt the A→B→C
-                // chain rather than refuse it. Same contract the animation
-                // registry's equivalent block states.
-                qCWarning(lcShaderRegistry)
-                    << "Shader pack" << info.name << "declared a buffer shader outside its own directory —"
-                    << "dropping the whole bufferShaders list and disabling multipass";
-                info.bufferShaderPaths.clear();
-                info.isMultipass = false;
-                break;
+            if (!resolved.isEmpty()) {
+                info.bufferShaderPaths.append(resolved);
             }
             info.bufferShaderPaths.append(resolved);
         }
@@ -225,13 +192,7 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
         const QString bufferShaderName =
             root.value(QLatin1String("bufferShader")).toString(QStringLiteral("buffer.frag"));
         const QString resolvedBuffer = resolveWithinPack(dir, bufferShaderName);
-        // Existence-checked, unlike resolveWithinPack itself (its contract
-        // deliberately skips the check): this IMPLICIT fallback used to
-        // publish `<pack>/buffer.frag` for every single-pass pack (22 of the
-        // bundled 27 ship no such file), and the runtime's only multipass
-        // gate is a non-empty buffer path — so each of those packs paid 3
-        // failed disk loads plus two warnings per render-node attach.
-        if (!resolvedBuffer.isEmpty() && QFile::exists(resolvedBuffer)) {
+        if (!resolvedBuffer.isEmpty()) {
             info.bufferShaderPaths.append(resolvedBuffer);
         }
     }
@@ -994,33 +955,12 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
         // ship `"default": "/home/user/.ssh/id_rsa"` straight through.
         if (param.type == QLatin1String("image")) {
             const QString imgPath = result.value(uName).toString();
-            // No `isRelative()` pre-filter: the guard itself is what decides what
-            // an absolute path means, per policy. Short-circuiting on relative-ness
-            // used to skip the guard entirely for a trusted absolute path, which
-            // also skipped the cleanPath normalisation every other accepted return
-            // gets — so one user-picked file could reach watch keys and path-keyed
-            // caches in two spellings.
-            if (!imgPath.isEmpty()) {
-                // Containment is against the PACK root: a subdir-frag pack's
-                // image defaults are declared relative to metadata.json, not
-                // the frag's directory.
-                const QDir shaderDir =
-                    info.packDir.isEmpty() ? QFileInfo(info.sourcePath).absoluteDir() : QDir(info.packDir);
-                const QString resolved = resolveWithinPack(shaderDir, imgPath,
-                                                           fromUser ? PhosphorFsLoader::AbsolutePathPolicy::Trust
-                                                                    : PhosphorFsLoader::AbsolutePathPolicy::Reject);
-                // Assigned unconditionally once containment has been decided.
-                // Leaving the original RELATIVE string in place — which the old
-                // `else if (exists)` shape did whenever the file was merely
-                // absent — hands an unresolved, unvetted path to the consumer,
-                // which then resolves it against its own base (the process CWD).
-                // A refused traversal would escape anyway, one layer down.
-                //
-                // Empty on refusal is the fail-closed answer; the resolved
-                // absolute path on acceptance, existing or not, because the
-                // consumer already treats a failed load as "no texture" and
-                // pre-checking existence here would only add a TOCTOU.
-                result[uName] = resolved;
+            if (!imgPath.isEmpty() && QFileInfo(imgPath).isRelative()) {
+                const QDir shaderDir = QFileInfo(info.sourcePath).absoluteDir();
+                const QString resolved = resolveWithinPack(shaderDir, imgPath);
+                if (!resolved.isEmpty() && QFile::exists(resolved)) {
+                    result[uName] = resolved;
+                }
             }
             // Ensure image params are never null QVariant
             if (!result.value(uName).isValid() || result.value(uName).isNull()) {

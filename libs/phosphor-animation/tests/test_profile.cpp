@@ -6,6 +6,9 @@
 #include <PhosphorAnimation/Profile.h>
 #include <PhosphorAnimation/Spring.h>
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTest>
 

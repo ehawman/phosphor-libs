@@ -8,7 +8,6 @@
 
 #include <QDebug>
 #include <QDir>
-#include <QLoggingCategory>
 #include <QFileInfo>
 #include <QLibrary>
 #include <QLoggingCategory>
@@ -349,29 +348,7 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
             const QString pluginDir = rootDir.absoluteFilePath(subdir);
             consideredDirs.insert(pluginDir);
             const QString manifestPath = QDir(pluginDir).absoluteFilePath(QStringLiteral("manifest.json"));
-            // `isFile()`, not `exists()`: a FIFO satisfies exists(), and
-            // `Manifest::parse` opens this path — `open(ReadOnly)` on a FIFO blocks
-            // until a writer appears, indefinitely, on the calling thread. This
-            // path is CONSTRUCTED rather than enumerated with QDir::Files, so
-            // nothing upstream has already excluded a non-regular file. The
-            // symlink refusal matches the NoSymLinks policy on the subdir
-            // enumeration and the .so pick: `isFile()` follows symlinks, so
-            // without it a manifest.json symlinked out of the plugin root
-            // would be read — bounded impact (metadata only, basename==id is
-            // still enforced), but an unguarded hole in an otherwise uniform
-            // no-symlinks policy for dlopen inputs.
-            const QFileInfo manifestInfo(manifestPath);
-            // A SYMLINKED manifest is refused, not merely absent: warn once so a
-            // user who symlinked manifest.json out of a dotfiles repo (a normal
-            // habit) gets a diagnostic instead of a permanently invisible plugin
-            // with a clean log. A genuinely missing manifest (the cp -r race
-            // below) stays silent, since it is expected and self-heals.
-            if (manifestInfo.isSymLink() && shouldWarnForPluginDir(pluginDir)) {
-                qCWarning(lcPluginLoader).noquote()
-                    << "PluginLoader: refusing symlinked manifest.json in" << pluginDir
-                    << "(symlinks are not followed for plugin inputs); the plugin is ignored";
-            }
-            if (!manifestInfo.isFile() || manifestInfo.isSymLink()) {
+            if (!QFileInfo::exists(manifestPath)) {
                 // Watch the SUBDIRECTORY instead, the way
                 // MetadataPackScanStrategy does for the same race.
                 // QFileSystemWatcher cannot watch a path that does not exist,
@@ -431,13 +408,21 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
         return watchedFiles;
     }
 
-    // Prune the warn-once latches to the directories that still exist. A
+    // Prune the warn-once latches to the directories that still exist — but
+    // only when at least one root was actually enumerated. A transient unmount
+    // or rename of the plugin root yields an empty `consideredDirs`, and
+    // intersecting against that would wipe both latches wholesale, so every
+    // broken plugin re-logs on the next cycle.
+    //
+    // A
     // successful load clears them, but a directory that is broken and then
     // deleted (or renamed on each dev iteration) would otherwise leave its
     // path in the set for the process lifetime. Only safe on a complete
     // enumeration, which is why it sits below the cap-tripped early return.
-    m_warnedPluginDirs.intersect(consideredDirs);
-    m_warnedMultiSoDirs.intersect(consideredDirs);
+    if (!consideredDirs.isEmpty()) {
+        m_warnedPluginDirs.intersect(consideredDirs);
+        m_warnedMultiSoDirs.intersect(consideredDirs);
+    }
 
     // Anything in m_plugins not in discoveredIds was removed from
     // disk — unregister it from the registry. The QLibrary stays

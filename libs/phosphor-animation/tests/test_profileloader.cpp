@@ -11,11 +11,9 @@
 #include <QDir>
 #include <QFile>
 #include <QLoggingCategory>
-#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QLoggingCategory>
 #include <QTextStream>
 
 using namespace PhosphorAnimation;
