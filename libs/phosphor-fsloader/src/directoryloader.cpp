@@ -95,13 +95,8 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
     // never violated either way.
     QHash<QString, Entry> fresh;
     QHash<QString, ParsedEntry> freshParsedByKey;
-    // Files this scan looked at and did not register — oversized, unparseable,
-    // empty key, or an intra-directory duplicate. NOT the cross-directory
-    // shadowed ones: a shadowed file's content changes nothing observable while
-    // the override that shadows it exists, and its removal is a directory event
-    // the search-path watch already catches.
-    //
-    // The refused files own no entry,
+    // Files this scan looked at and did not register — unparseable, empty key,
+    // intra-directory duplicate, or cross-directory shadowed. They own no entry,
     // but they still get a per-file watch below: an in-place edit that FIXES a
     // broken file is the most common way an entry goes from invisible to
     // visible, and a directory watch does not fire on content changes to a file
@@ -331,16 +326,6 @@ QStringList DirectoryLoader::JsonScanStrategy::performScan(const QStringList& di
         desiredFileWatches.append(entry.sourcePath);
     }
     desiredFileWatches.append(refusedPaths);
-    // Sorted before returning, like MetadataPackScanStrategy does. Nothing
-    // depends on it: the base copies into a QSet (so it dedupes and ignores
-    // order), the IScanStrategy contract promises no ordering, and this
-    // strategy is a private nested class whose return value never escapes
-    // `rescanAll`, so no test can assert on it either. Note only TWO of the
-    // four IScanStrategy implementations sort (this one and
-    // MetadataPackScanStrategy); PluginLoader and ScriptedAlgorithmLoader
-    // return raw/hash order. So this is a courtesy for consistency with one
-    // sibling, not a contract — it costs one sort of a small list.
-    std::sort(desiredFileWatches.begin(), desiredFileWatches.end());
     return desiredFileWatches;
 }
 

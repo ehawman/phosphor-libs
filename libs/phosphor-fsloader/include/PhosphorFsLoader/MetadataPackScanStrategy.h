@@ -37,7 +37,7 @@ namespace PhosphorFsLoader {
  *
  * Owns the cross-cutting scaffolding all three pack registries
  * (`PhosphorShaders::ShaderRegistry`, `PhosphorAnimationShaders::AnimationShaderRegistry`
- * and `PhosphorSurface::SurfaceShaderRegistry`) were duplicating verbatim:
+ * and `PhosphorSurfaceShaders::SurfaceShaderRegistry`) were duplicating verbatim:
  *
  *   1. Reverse-iterate `directoriesInScanOrder` (the canonical
  *      `[lowest-priority, ..., highest-priority]` shape from
@@ -564,7 +564,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     /// cap counts these rather than the entries that survive to registration:
     /// a subdir whose metadata.json is missing, oversize, unopenable,
     /// unparseable, non-object, or id-colliding has still cost a stat (and
-    /// usually an open, a readAll and a JSON parse) on the GUI thread, which
+    /// for everything past the existence check an open, a readAll and a JSON parse) on the GUI thread, which
     /// is the work the cap exists to bound. Counting registrations instead
     /// let a spray of broken packs through the guard untouched — the exact
     /// attack it names. Mirrors `JsonScanStrategy`'s `filesConsidered`.
@@ -642,14 +642,7 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
             desiredWatches.append(metadataPath);
 
             const QFileInfo metadataInfo(metadataPath);
-            // `isFile()`, not `exists()`. A FIFO in a user-writable pack dir
-            // satisfies exists(), and `QFile::open(ReadOnly)` on a FIFO BLOCKS
-            // until a writer appears — indefinitely, on the GUI thread, and the
-            // size cap cannot help because a FIFO reports size 0. The two sibling
-            // scanners are immune only incidentally: they enumerate with
-            // QDir::Files, which excludes a FIFO, whereas this one constructs the
-            // path. A directory named metadata.json is refused by the same check.
-            if (!metadataInfo.isFile()) {
+            if (!metadataInfo.exists()) {
                 // Watch the SUBDIRECTORY instead. `QFileSystemWatcher` cannot
                 // watch a path that does not exist, so the metadata.json entry
                 // appended above arms nothing here — and only the registered

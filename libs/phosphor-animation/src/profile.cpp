@@ -240,13 +240,13 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         }
     }
     if (obj.contains(QLatin1String(JsonFieldMinDistance))) {
-        // `QJsonValue::toInt(default)` substitutes the default for a
-        // FRACTIONAL double and rejects rather than rounds; on a whole-number
-        // double like `5.0` Qt 6 does return 5. But a fractional value (`5.4`)
-        // would still fall back to the library default. Route through
-        // toDouble() + qRound so `5`, `5.0` and `5.4` all resolve sensibly.
-        const std::optional<qreal> minDistanceValue = numericField(JsonFieldMinDistance);
-        const qreal rawDouble = minDistanceValue.value_or(std::numeric_limits<qreal>::quiet_NaN());
+        // `QJsonValue::toInt(default)` returns the default verbatim when
+        // the underlying value is a JSON double (even for whole-number-
+        // valued doubles like `5.0`), so a file written by a non-C++
+        // serializer that emitted the integer as a JSON Number would
+        // silently fall back to the library default. Route through
+        // toDouble() and round to int so `5.0` and `5` both produce 5.
+        const qreal rawDouble = obj.value(QLatin1String(JsonFieldMinDistance)).toDouble(DefaultMinDistance);
         // Negative minDistance would make the distance-skip check
         // trivially true for every animation (no real distance is
         // less than a negative threshold), effectively disabling the
@@ -259,17 +259,10 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
         // value comes from a file a user can hand-edit. Checking the
         // rounded result instead only worked by accident, on the
         // platform where the UB conversion happens to pin to INT_MIN.
-        if (!minDistanceValue) {
-            // Already reported by numericField as non-numeric. Falling into the
-            // range branch would emit a SECOND, unrate-limited line naming
-            // `nan` — a value the file never contained — on the same ~30 Hz
-            // republish path the rate limiter exists to protect.
-        } else if (!std::isfinite(rawDouble) || rawDouble < 0.0 || rawDouble > qreal(MaxMinDistancePx)) {
-            if (shouldWarnOnce(fieldWarnKey(JsonFieldMinDistance, "range"))) {
-                qCWarning(lcProfile).nospace()
-                    << "Profile::fromJson: rejecting minDistance " << rawDouble
-                    << " (expected 0 <= minDistance <= " << MaxMinDistancePx << " px) — library default will apply";
-            }
+        if (!std::isfinite(rawDouble) || rawDouble < 0.0 || rawDouble > qreal(std::numeric_limits<int>::max())) {
+            qCWarning(lcProfile).nospace() << "Profile::fromJson: rejecting minDistance " << rawDouble
+                                           << " (expected 0 <= minDistance <= " << std::numeric_limits<int>::max()
+                                           << ") — library default will apply";
         } else {
             p.minDistance = qRound(rawDouble);
         }
