@@ -515,13 +515,14 @@ private Q_SLOTS:
     }
 
     /// Empty `directoriesInScanOrder` runs cleanly: empty packs map,
-    /// empty watch list, and no commit on either scan. This is the
+    /// empty watch list, and no commit on either scan here. This is the
     /// "no-content baseline" contract. `changed` is
-    /// `isFirstScan ? !fresh.isEmpty() : signature != m_lastSignature`, so
-    /// an empty result set cannot commit on ANY scan, first or later — the
-    /// strategy never announces a state it has nothing to report about.
-    /// The purge half of the contract, where a non-empty scan is followed
-    /// by an empty one and the drop DOES commit, is pinned below.
+    /// `isFirstScan ? !fresh.isEmpty() : signature != m_lastSignature`, so an
+    /// empty result set cannot commit on the FIRST scan, and cannot commit on
+    /// a later scan either when the previous scan was ALSO empty (identical
+    /// signature). It does commit on a later scan when the previous scan was
+    /// not empty, which is the purge case pinned by
+    /// `testEmptyScanAfterNonEmptyCommitsThePurge` below.
     void testEmptyDirectoriesInScanOrder()
     {
         // First scan: a registered directory that holds no pack subdirs → empty
