@@ -33,7 +33,10 @@ namespace PhosphorProtocol {
 /// preserve that property when touching the effect's policy handling.
 enum class DragBypassReason : int {
     None = 0, ///< canonical snap path — drag flows through the snap pipeline
-    AutotileScreen = 1, ///< drag started/ended on an autotile screen — engine owns placement
+    AutotileScreen = 1, ///< drag started/ended on an ENGINE-OWNED screen (autotile
+                        ///< or scrolling) — the engine owns placement. The name and
+                        ///< the "autotile_screen" wire string predate the scrolling
+                        ///< engine and are kept for wire stability.
     SnappingDisabled = 2, ///< snap mode off globally — dead drag
     ContextDisabled = 3, ///< monitor/desktop/activity excluded in settings — dead drag
     LayoutSuppressed = 4, ///< screen has no zone layout (default assignment suppressed) — dead drag
