@@ -19,6 +19,7 @@ function(phosphorshortcuts_add_test name)
     )
     add_test(NAME ${name} COMMAND ${name})
     phosphor_apply_test_isolation(${name})
+    set_property(TEST ${name} APPEND PROPERTY LABELS "phosphorshortcuts")
     # Tests use a signals-only IBackend fake — no D-Bus, no display needed,
     # but Qt still wants a platform plugin at QGuiApplication startup. Use
     # offscreen so headless CI doesn't break.
