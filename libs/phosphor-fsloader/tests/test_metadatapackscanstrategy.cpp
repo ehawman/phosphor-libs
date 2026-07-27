@@ -26,6 +26,8 @@
 #include <QTest>
 
 #include <memory>
+
+#include <sys/stat.h> // mkfifo, for the FIFO-skipped slot (Linux-only project)
 #include <optional>
 
 using namespace PhosphorFsLoader;

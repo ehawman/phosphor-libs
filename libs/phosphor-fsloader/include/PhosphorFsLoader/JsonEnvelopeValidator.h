@@ -95,7 +95,7 @@ inline std::optional<JsonEnvelope> validateJsonEnvelope(const QString& filePath,
         qCWarning(category) << "Skipping non-regular file" << filePath;
         return std::nullopt;
     }
-    if (info.exists() && info.size() > DirectoryLoader::kMaxFileBytes) {
+    if (info.exists() && info.size() > kMaxJsonFileBytes) {
         qCWarning(category).nospace() << "Skipping " << filePath << ": file size " << info.size() << " exceeds limit "
                                       << kMaxJsonFileBytes;
         return std::nullopt;
@@ -111,9 +111,9 @@ inline std::optional<JsonEnvelope> validateJsonEnvelope(const QString& filePath,
     // open bypassed the cap entirely and `readAll()` below was unbounded — which
     // defeats the whole point of the guard. This check is on the descriptor, so
     // there is no window between the size and the read.
-    if (file.size() > DirectoryLoader::kMaxFileBytes) {
+    if (file.size() > kMaxJsonFileBytes) {
         qCWarning(category).nospace() << "Skipping " << filePath << ": file size " << file.size() << " exceeds limit "
-                                      << DirectoryLoader::kMaxFileBytes;
+                                      << kMaxJsonFileBytes;
         return std::nullopt;
     }
 
