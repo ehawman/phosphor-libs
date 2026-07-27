@@ -16,6 +16,7 @@ function(phosphorshaders_add_test name)
     )
     add_test(NAME ${name} COMMAND ${name})
     phosphor_apply_test_isolation(${name})
+    set_property(TEST ${name} APPEND PROPERTY LABELS "phosphorshaders")
     # Qt requires an offscreen platform plugin when tests run under CI
     # without a display server.
     # APPEND, never PROPERTIES ENVIRONMENT: a plain set would replace the XDG

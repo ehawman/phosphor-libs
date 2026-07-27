@@ -203,7 +203,11 @@ public:
     /// parser the live registry uses (T1.1 auto-slot assignment included), so an
     /// offline validator (`phosphor-shader-validate`) and the daemon agree on
     /// what a pack is. Returns an invalid ShaderInfo and sets @p error on a
-    /// missing/unreadable file or non-object JSON root.
+    /// missing/unreadable/oversized file, non-object JSON root, or a root
+    /// failing the same structural schema gate the live scan applies. Two live
+    /// rejections are deliberately NOT reproduced here — a missing fragment
+    /// shader and a multipass pack with no surviving buffer shader — because
+    /// the offline validator reports those as its own lints with file context.
     ///
     /// Existence is checked unevenly, and a caller cannot infer "not declared"
     /// from an empty field: the FRAGMENT path is returned whether or not the file

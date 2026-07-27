@@ -19,13 +19,6 @@ namespace PhosphorShaders {
 inline constexpr double kMinBufferScale = 0.125;
 inline constexpr double kMaxBufferScale = 1.0;
 
-/// Maximum number of multipass buffer passes a pack may declare. Canonical
-/// home shared by the overlay parser and the pack validator (the surface tree
-/// keeps its own SurfaceShaderEffect::kMaxBufferPasses at the same value, and
-/// the animation tree AnimationShaderContract::kMaxBufferPasses); every buffer
-/// pass costs a canvas-sized RGBA8 texture, so the cap bounds GPU memory.
-inline constexpr int kMaxBufferPasses = 4;
-
 /// The accepted texture / buffer `wrap` vocabulary, shared by every
 /// validation site across the shader registries (overlay image-param
 /// parse, surface metadata parse, per-slot texture parse, and runtime

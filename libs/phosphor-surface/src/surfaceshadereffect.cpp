@@ -239,6 +239,10 @@ SurfaceShaderEffect SurfaceShaderEffect::fromJson(const QJsonObject& obj)
         qCWarning(lcSurfaceShader) << "SurfaceShaderEffect::fromJson: bufferFilters has" << filtersArr.size()
                                    << "entries, cap is" << kMaxBufferPasses << "- surplus dropped";
     }
+    if (filtersArr.size() > kMaxBufferPasses) {
+        qCWarning(lcSurfaceShader) << "SurfaceShaderEffect::fromJson: bufferFilters has" << filtersArr.size()
+                                   << "entries, cap is" << kMaxBufferPasses << "- surplus dropped";
+    }
     // Deliberately NOT truncated to bufferShaderPaths.size() (unlike the overlay
     // parser): the surface tree keeps every wrap/filter entry in its declared
     // position so a round trip through toJson is byte-stable and operator==

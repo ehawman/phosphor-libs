@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include <PhosphorShaders/ShaderRegistry.h>
+#include <PhosphorShaders/CustomParamsKey.h>
 #include <PhosphorShaders/ShaderParamPreamble.h>
 #include "shaderutils.h"
 
+#include <PhosphorFsLoader/DirectoryLoader.h>
 #include <PhosphorFsLoader/PackPathGuard.h>
 #include <PhosphorFsLoader/SchemaValidator.h>
 
@@ -55,7 +57,7 @@ QString ShaderRegistry::ParameterInfo::uniformName() const
 
     if (type == QLatin1String("color")) {
         // Color slots 0-15 -> customColor1-16
-        if (slot >= 0 && slot < CustomColors::kColorCount) {
+        if (slot >= 0 && slot < 16) {
             return QString::fromLatin1(UNIFORM_COLOR_NAMES[slot]);
         }
         return QString();
@@ -116,8 +118,8 @@ QString resolveWithinPack(const QDir& dir, const QString& declaredName,
     // back an explicit `""` rather than the default (an empty string IS a
     // string), so without this the guard refused it and warned "declared a path
     // outside its own directory: ''", which points the pack author at the wrong
-    // problem. Unreachable via the live scan (the schema sets minLength 1) but
-    // reachable through parsePackMetadata, which has no schema gate.
+    // problem. Both callers now schema-gate first (minLength 1), so this is
+    // pure belt-and-braces for any future gate-free caller.
     if (declaredName.isEmpty()) {
         return {};
     }
@@ -213,7 +215,13 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
         const QString bufferShaderName =
             root.value(QLatin1String("bufferShader")).toString(QStringLiteral("buffer.frag"));
         const QString resolvedBuffer = resolveWithinPack(dir, bufferShaderName);
-        if (!resolvedBuffer.isEmpty()) {
+        // Existence-checked, unlike resolveWithinPack itself (its contract
+        // deliberately skips the check): this IMPLICIT fallback used to
+        // publish `<pack>/buffer.frag` for every single-pass pack (22 of the
+        // bundled 27 ship no such file), and the runtime's only multipass
+        // gate is a non-empty buffer path — so each of those packs paid 3
+        // failed disk loads plus two warnings per render-node attach.
+        if (!resolvedBuffer.isEmpty() && QFile::exists(resolvedBuffer)) {
             info.bufferShaderPaths.append(resolvedBuffer);
         }
     }
@@ -280,14 +288,6 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
         info.bufferFilters.clear();
         info.bufferFeedback = false;
         info.useDepthBuffer = false;
-        // Also reset the scalar buffer fields, matching the surface parser's
-        // block this is ported from: a single-pass pack that set "bufferScale"
-        // / "bufferWrap" / "bufferFilter" would otherwise publish those through
-        // shaderInfoToVariantMap onto D-Bus/QML (and into the content
-        // signature) for a pipeline that never runs.
-        info.bufferScale = 1.0;
-        info.bufferWrap = QStringLiteral("clamp");
-        info.bufferFilter = QStringLiteral("linear");
     }
 
     // Parameters
@@ -305,12 +305,7 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
             duplicateParamIds.append(param.id);
             continue;
         }
-        // Only real ids go into the seen-set, so it never holds the empty
-        // string (an empty id is a different fault, handled by isValidParamId
-        // downstream) and the set's contents mean what its name says.
-        if (!param.id.isEmpty()) {
-            seenParamIds.insert(param.id);
-        }
+        seenParamIds.insert(param.id);
         param.name = paramObj.value(QLatin1String("name")).toString(param.id);
         param.group = paramObj.value(QLatin1String("group")).toString();
         param.type = paramObj.value(QLatin1String("type")).toString(QStringLiteral("float"));
@@ -411,10 +406,9 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
             if (p.slot < 0) {
                 continue;
             }
-            const int pool = poolOf(p.type);
-            const int budget = pool == 1 ? CustomColors::kColorCount
-                : pool == 2              ? kMaxImageSlots
-                                         : CustomParams::kFlatSlotCount;
+            const int budget = poolOf(p.type) == 1 ? CustomColors::kColorCount
+                : poolOf(p.type) == 2              ? kMaxImageSlots
+                                                   : CustomParams::kFlatSlotCount;
             if (p.slot >= budget) {
                 overBudget.append(p.id);
             }
@@ -426,6 +420,11 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
                 << CustomColors::kColorCount << "/ image" << kMaxImageSlots
                 << "); they will not bind:" << overBudget.join(QLatin1String(", "));
         }
+    }
+    if (!duplicateParamIds.isEmpty()) {
+        qCWarning(lcShaderRegistry).noquote()
+            << "Shader pack" << dir.dirName() << "declares" << duplicateParamIds.size()
+            << "duplicate parameter id(s); first declaration wins:" << duplicateParamIds.join(QLatin1String(", "));
     }
 
     // Presets
@@ -979,14 +978,28 @@ bool ShaderRegistry::validateParameterValue(const ParameterInfo& param, const QV
         if (param.maxValue.isValid() && v > param.maxValue.toInt())
             return false;
     } else if (param.type == QLatin1String("color")) {
-        QColor c(value.toString());
-        if (!c.isValid())
-            return false;
+        // Metatype-first, matching the surface registry's coercion: a QColor
+        // variant stringifies to "" via toString(), so the string-constructor
+        // path alone silently failed genuine QColor values.
+        if (value.metaType().id() == QMetaType::QColor) {
+            if (!value.value<QColor>().isValid())
+                return false;
+        } else {
+            QColor c(value.toString());
+            if (!c.isValid())
+                return false;
+        }
     } else if (param.type == QLatin1String("bool")) {
-        if (!value.canConvert<bool>())
+        // canConvert<bool> is true for nearly every metatype (any QString
+        // converts), so restrict to the types that carry a real truth value.
+        const int mt = value.metaType().id();
+        if (mt != QMetaType::Bool && mt != QMetaType::Int && mt != QMetaType::UInt && mt != QMetaType::LongLong
+            && mt != QMetaType::ULongLong && mt != QMetaType::Double)
             return false;
     } else if (param.type == QLatin1String("image")) {
-        if (!value.canConvert<QString>())
+        // An image value is a path (or empty for "no texture"); accept only
+        // genuine strings — canConvert<QString> is true for numbers too.
+        if (value.metaType().id() != QMetaType::QString)
             return false;
     } else {
         // Unknown type: fail CLOSED.
@@ -1115,7 +1128,11 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
             // gets — so one user-picked file could reach watch keys and path-keyed
             // caches in two spellings.
             if (!imgPath.isEmpty()) {
-                const QDir shaderDir = QFileInfo(info.sourcePath).absoluteDir();
+                // Containment is against the PACK root: a subdir-frag pack's
+                // image defaults are declared relative to metadata.json, not
+                // the frag's directory.
+                const QDir shaderDir =
+                    info.packDir.isEmpty() ? QFileInfo(info.sourcePath).absoluteDir() : QDir(info.packDir);
                 const QString resolved = resolveWithinPack(shaderDir, imgPath,
                                                            fromUser ? PhosphorFsLoader::AbsolutePathPolicy::Trust
                                                                     : PhosphorFsLoader::AbsolutePathPolicy::Reject);
@@ -1137,11 +1154,19 @@ QVariantMap ShaderRegistry::translateParamsToUniforms(const QString& shaderId, c
                 result[uName] = QString();
             }
             // Both-or-neither, matching the two sibling registries: a wrap mode
-            // on an unbound sampler is meaningless, and the same consumer reads
-            // all three maps.
+            // (and an SVG render size) on an unbound sampler is meaningless,
+            // and the same consumer reads all three maps.
             if (!result.value(uName).toString().isEmpty()) {
-                result[uName + QStringLiteral("_wrap")] = param.wrap.isEmpty() ? QStringLiteral("clamp") : param.wrap;
-            }
+                QString wrap = param.wrap;
+                if (!wrap.isEmpty() && !isValidWrapToken(wrap)) {
+                    // Same JSON-boundary vocabulary check the surface parser
+                    // applies: warn and fall back rather than forwarding an
+                    // unknown token for the runtime to coerce silently.
+                    qCWarning(lcShaderRegistry) << "Shader" << info.id << "param" << param.id
+                                                << "declares unknown wrap mode" << wrap << "- using clamp";
+                    wrap.clear();
+                }
+                result[uName + QStringLiteral("_wrap")] = wrap.isEmpty() ? QStringLiteral("clamp") : wrap;
 
                 // Pass through SVG render size if present in stored params
                 const QString svgSizeKey = param.id + QStringLiteral("_svgSize");
@@ -1222,24 +1247,18 @@ ShaderRegistry::ShaderInfo ShaderRegistry::parsePackMetadata(const QString& pack
         return {};
     }
     // Same structural schema gate the live scan applies (parseShader), so the
-    // offline validator refuses exactly the packs the daemon refuses. Skipped
-    // when validateSchema is false: the shader-render preview tool wants the
-    // tolerant parse below (default names, dropped out-of-range slots) rather
-    // than the daemon's gatekeeping. Path-traversal confinement below still runs.
+    // offline validator refuses exactly the packs the daemon refuses.
     const QJsonObject rootObj = doc.object();
-    if (validateSchema) {
-        if (const auto errors = shaderMetadataValidator().validate(rootObj)) {
-            if (error) {
-                QStringList lines;
-                lines.reserve(errors->size());
-                for (const auto& e : *errors) {
-                    lines.append((e.path.isEmpty() ? QStringLiteral("(root)") : e.path) + QStringLiteral(": ")
-                                 + e.message);
-                }
-                *error = QStringLiteral("metadata fails schema validation: %1").arg(lines.join(QStringLiteral("; ")));
+    if (const auto errors = shaderMetadataValidator().validate(rootObj)) {
+        if (error) {
+            QStringList lines;
+            lines.reserve(errors->size());
+            for (const auto& e : *errors) {
+                lines.append((e.path.isEmpty() ? QStringLiteral("(root)") : e.path) + QStringLiteral(": ") + e.message);
             }
-            return {};
+            *error = QStringLiteral("metadata fails schema validation: %1").arg(lines.join(QStringLiteral("; ")));
         }
+        return {};
     }
     // parseShaderMetadata lives in this TU's anonymous namespace; it sets
     // sourcePath / vertexShaderPath / bufferShaderPaths from packDir and applies
