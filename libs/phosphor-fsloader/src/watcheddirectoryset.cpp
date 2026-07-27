@@ -665,7 +665,16 @@ void WatchedDirectorySet::attachWatcherForDir(const QString& directory)
         // caller passes a cleaned string today, which is exactly why the two
         // spellings cannot be seen to diverge.
         if (!m_watcher->directories().contains(targetKey)) {
-            m_watcher->addPath(targetKey);
+            if (!m_watcher->addPath(targetKey)) {
+                // Same failure surface as the per-file warn in
+                // `syncFileWatches`: without a directory watch, new files in
+                // this root are never discovered at all, which is strictly
+                // worse than a lost in-place-edit watch. Self-heals on the
+                // next rescan (this branch gates on the watcher's real
+                // state), so warn rather than latch.
+                qCWarning(lcWatcher) << "attachWatcherForDir: failed to add directory watch for" << targetKey
+                                     << "— check permissions or filesystem-watcher quota (inotify on Linux)";
+            }
         }
         // Promotion cleanup — release the ancestor watch we recorded
         // for this target on a previous (target-not-yet-existing) call.

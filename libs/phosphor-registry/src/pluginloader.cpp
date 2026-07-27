@@ -29,7 +29,7 @@ Q_LOGGING_CATEGORY(lcPluginLoader, "phosphorregistry.pluginloader")
 // MetadataPackScanStrategy::kDefaultMaxEntries, one order of magnitude below
 // them: a plugin costs a dlopen rather than a JSON parse, and no plausible
 // install has a four-digit plugin count.
-static constexpr int kMaxPluginSubdirsPerCycle = 1000;
+static constexpr int MAX_PLUGIN_SUBDIRS_PER_CYCLE = 1000;
 
 // Live state for one loaded plugin. The QLibrary holds the .so
 // mapped for the PluginLoader's lifetime — Phase 1.3 deliberately
@@ -150,13 +150,9 @@ QString PluginLoader::pluginRoot() const
 
 void PluginLoader::setMaxSubdirsPerCycleForTest(int cap)
 {
-    // A non-positive cap reverts to the production default. This DELIBERATELY
-    // diverges from the two sibling scanners (DirectoryLoader /
-    // MetadataPackScanStrategy), which honour a cap of 0 as "consider nothing":
-    // PluginLoader has no test that needs a zero cap (the cap-trip behaviour is
-    // pinned at cap 1), and a zero here would disable plugin scanning entirely
-    // with no way back for the process, so treating 0 as "unset" is the safer
-    // default for this loader. PluginLoader.h documents the divergence.
+    // Same fallback shape as DirectoryLoader::setMaxEntriesForTest: a
+    // nonsensical cap reverts to the production default rather than zeroing
+    // the scan.
     m_maxSubdirsPerCycle = cap > 0 ? cap : MAX_PLUGIN_SUBDIRS_PER_CYCLE;
 }
 
@@ -340,7 +336,7 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
         // entries outright.
         const QStringList subdirs = rootDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
         for (const QString& subdir : subdirs) {
-            if (subdirsConsidered >= kMaxPluginSubdirsPerCycle) {
+            if (subdirsConsidered >= m_maxSubdirsPerCycle) {
                 capTripped = true;
                 break;
             }
@@ -352,8 +348,15 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
             // `Manifest::parse` opens this path — `open(ReadOnly)` on a FIFO blocks
             // until a writer appears, indefinitely, on the calling thread. This
             // path is CONSTRUCTED rather than enumerated with QDir::Files, so
-            // nothing upstream has already excluded a non-regular file.
-            if (!QFileInfo(manifestPath).isFile()) {
+            // nothing upstream has already excluded a non-regular file. The
+            // symlink refusal matches the NoSymLinks policy on the subdir
+            // enumeration and the .so pick: `isFile()` follows symlinks, so
+            // without it a manifest.json symlinked out of the plugin root
+            // would be read — bounded impact (metadata only, basename==id is
+            // still enforced), but an unguarded hole in an otherwise uniform
+            // no-symlinks policy for dlopen inputs.
+            const QFileInfo manifestInfo(manifestPath);
+            if (!manifestInfo.isFile() || manifestInfo.isSymLink()) {
                 // Watch the SUBDIRECTORY instead, the way
                 // MetadataPackScanStrategy does for the same race.
                 // QFileSystemWatcher cannot watch a path that does not exist,
@@ -397,7 +400,7 @@ QStringList PluginLoader::performScanCycle(const QStringList& directoriesInScanO
 
     if (capTripped) {
         qCWarning(lcPluginLoader).noquote().nospace()
-            << "PluginLoader: reached the per-cycle subdirectory cap (" << kMaxPluginSubdirsPerCycle
+            << "PluginLoader: reached the per-cycle subdirectory cap (" << m_maxSubdirsPerCycle
             << ") — later plugin directories were not scanned. Prune the plugin roots or raise the cap.";
         // A truncated enumeration is not evidence that anything was deleted, so
         // the removal sweep below is skipped: running it would unload every
@@ -661,6 +664,27 @@ void PluginLoader::loadPluginFromDir(const QString& pluginDir, const Manifest& p
         if (shouldWarnForPluginDir(pluginDir)) {
             qCWarning(lcPluginLoader).noquote() << "PluginLoader: factory id" << factory->id()
                                                 << "does not match manifest id" << manifest.id << "from" << libraryPath;
+        }
+        factory.reset(); // runs custom deleter before .so unmap
+        if (!library->unload()) {
+            qCDebug(lcPluginLoader).noquote() << "PluginLoader: unload() returned false for" << libraryPath;
+        }
+        return;
+    }
+
+    // Checked for the same reason MetadataPackLoader::reconcile checks all
+    // three of its registerFactory calls: the registry's DuplicatePolicy is
+    // Reject, so an id already registered out-of-band (a built-in factory, a
+    // sibling loader) fails silently. Recording the plugin anyway would make
+    // loadedPluginIds() advertise a plugin the registry does not hold and,
+    // when the plugin dir later disappears, unloadPlugin would unregister a
+    // factory this loader never registered — evicting the out-of-band
+    // owner's factory. Abandon the load like the id-mismatch branch above.
+    if (!m_registry->registerFactory(factory)) {
+        if (shouldWarnForPluginDir(pluginDir)) {
+            qCWarning(lcPluginLoader).noquote()
+                << "PluginLoader: id" << manifest.id
+                << "is already registered (built-in or another loader); ignoring plugin at" << pluginDir;
         }
         factory.reset(); // runs custom deleter before .so unmap
         if (!library->unload()) {

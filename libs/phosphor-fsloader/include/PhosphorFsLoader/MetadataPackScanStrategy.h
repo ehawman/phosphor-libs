@@ -417,11 +417,13 @@ public:
      * rebuilt map; the next signature comparison reports the change
      * and `OnCommit` fires.
      *
-     * @return Per-rescan watch paths: every iterated subdir's
+     * @return Per-rescan watch paths: each accepted subdir's
      *         `metadata.json`, the SUBDIRECTORY itself for any subdir
      *         that has no `metadata.json` yet (the file cannot be
      *         watched before it exists, so the directory stands in for
-     *         it), plus everything `PerEntryWatchPaths` and
+     *         it — a subdir rejected by `PerSubdirSkip` is charged to
+     *         the cap but contributes no watch), plus everything
+     *         `PerEntryWatchPaths` and
      *         `PerDirectoryWatchPaths` returned. Lex-sorted and
      *         deduplicated (the same canonical form already used
      *         internally for the signature pass) so callers can rely
@@ -518,6 +520,13 @@ QStringList MetadataPackScanStrategy<Payload>::performScan(const QStringList& di
     // Refusing the whole scan instead leaves the previously registered packs
     // in place and logs something an operator can grep for.
     if (!m_parser) {
+        // NOTE the second-order consequence of the empty return: the caller
+        // (`WatchedDirectorySet::rescanAll`) feeds it straight into
+        // `syncFileWatches`, which removes every per-file watch not in the
+        // returned list — so a parserless strategy not only keeps the
+        // previously registered packs frozen, it silently disarms live
+        // reload for them, permanently (there is no parser setter, so the
+        // condition never clears for the strategy's lifetime).
         qCWarning(m_loggingCat ? *m_loggingCat : detail::lcMetadataPackScan())
             << "MetadataPackScanStrategy: no parser configured, skipping scan";
         return {};
