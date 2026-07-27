@@ -156,6 +156,16 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
     // Fragment shader path (default: effect.frag).
     const QString fragShaderName = root.value(QLatin1String("fragmentShader")).toString(QStringLiteral("effect.frag"));
     info.sourcePath = resolveWithinPack(dir, fragShaderName);
+    // Set the URL here in the SHARED parser (not only on the live parseShader
+    // path), so parsePackMetadata's returned ShaderInfo is isValid() for a
+    // well-formed pack. Without it the offline info was always !isValid()
+    // (isValid requires a valid shaderUrl), which made the validator's
+    // parse-success assertion tautological and would silently reject every
+    // pack for any future caller that gated on isValid(). A missing frag is
+    // still rejected by parseShader's own QFile::exists check downstream.
+    if (!info.sourcePath.isEmpty()) {
+        info.shaderUrl = QUrl::fromLocalFile(info.sourcePath);
+    }
     // Vertex shader: explicit metadata declaration, per-shader zone.vert, or empty
     // (ZoneShaderItem falls back to the shared zone.vert from search paths at render time).
     const QString vertShaderName = root.value(QLatin1String("vertexShader")).toString();
@@ -288,6 +298,14 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
         info.bufferFilters.clear();
         info.bufferFeedback = false;
         info.useDepthBuffer = false;
+        // Also reset the scalar buffer fields, matching the surface parser's
+        // block this is ported from: a single-pass pack that set "bufferScale"
+        // / "bufferWrap" / "bufferFilter" would otherwise publish those through
+        // shaderInfoToVariantMap onto D-Bus/QML (and into the content
+        // signature) for a pipeline that never runs.
+        info.bufferScale = 1.0;
+        info.bufferWrap = QStringLiteral("clamp");
+        info.bufferFilter = QStringLiteral("linear");
     }
 
     // Parameters
