@@ -429,9 +429,10 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
             if (p.slot < 0) {
                 continue;
             }
-            const int budget = poolOf(p.type) == 1 ? CustomColors::kColorCount
-                : poolOf(p.type) == 2              ? kMaxImageSlots
-                                                   : CustomParams::kFlatSlotCount;
+            const int pool = poolOf(p.type);
+            const int budget = pool == 1 ? CustomColors::kColorCount
+                : pool == 2              ? kMaxImageSlots
+                                         : CustomParams::kFlatSlotCount;
             if (p.slot >= budget) {
                 overBudget.append(p.id);
             }
@@ -443,11 +444,6 @@ ShaderRegistry::ShaderInfo parseShaderMetadata(const QString& shaderDir, const Q
                 << CustomColors::kColorCount << "/ image" << kMaxImageSlots
                 << "); they will not bind:" << overBudget.join(QLatin1String(", "));
         }
-    }
-    if (!duplicateParamIds.isEmpty()) {
-        qCWarning(lcShaderRegistry).noquote()
-            << "Shader pack" << dir.dirName() << "declares" << duplicateParamIds.size()
-            << "duplicate parameter id(s); first declaration wins:" << duplicateParamIds.join(QLatin1String(", "));
     }
 
     // Presets
