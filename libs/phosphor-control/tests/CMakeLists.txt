@@ -34,7 +34,7 @@ function(phosphorcontrol_add_test name)
     # sandbox `phosphor_apply_test_isolation` just installed.
     phosphor_append_test_environment(${name} "QT_QPA_PLATFORM=offscreen")
     set_tests_properties(${name} PROPERTIES
-        LABELS "phosphorcontrol"
+        LABELS "phosphor-control"
     )
 endfunction()
 

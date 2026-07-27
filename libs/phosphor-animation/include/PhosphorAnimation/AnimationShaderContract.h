@@ -687,26 +687,7 @@ inline QString colorKey(int slot)
 /// metadata.json warned. Vocabulary matches the runtime normaliser.
 inline bool isValidWrapToken(const QString& wrap)
 {
-    // Thin forwarder onto the cross-library canonical predicate in
-    // <PhosphorShaders/CustomParamsKey.h> (already included above), so all
-    // three shader families share one wrap vocabulary rather than each
-    // hand-rolling its own token list that can drift.
-    return PhosphorShaders::isValidWrapToken(wrap);
-}
-
-/// The accepted buffer `filter` vocabulary: `linear` / `nearest` / `mipmap`.
-/// An empty string is NOT a member — callers treat empty as "use the runtime
-/// default" and handle it before consulting this predicate.
-///
-/// Hoisted for the same reason as `isValidWrapToken`: it was hand-inlined at a
-/// single site in the surface tree and entirely ABSENT from the animation tree,
-/// so an animation pack's `"bufferFilter": "linaer"` was accepted, silently
-/// coerced by the runtime, and re-persisted to disk on the next save.
-inline bool isValidFilterToken(const QString& filter)
-{
-    // Forwarder onto PhosphorShaders::isValidFilterToken, for the same reason
-    // as isValidWrapToken above.
-    return PhosphorShaders::isValidFilterToken(filter);
+    return wrap == QLatin1String("clamp") || wrap == QLatin1String("repeat") || wrap == QLatin1String("mirror");
 }
 
 } // namespace AnimationShaderContract

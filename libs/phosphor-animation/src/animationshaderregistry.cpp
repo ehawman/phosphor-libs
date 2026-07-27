@@ -208,7 +208,6 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
     // always had, and the same one PhosphorShaders::ShaderRegistry applies to
     // its own declared paths. A rejected field is CLEARED rather than left
     // half-resolved, so the validity checks downstream see a coherent state.
-    const QDir dir(effectDir);
     const auto resolveDeclared = [&effectDir, &e](QString& field, const char* what) {
         if (field.isEmpty()) {
             return;
@@ -224,9 +223,21 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
         }
         field = *resolved;
     };
+    const bool fragDeclared = !e.fragmentShaderPath.isEmpty();
     resolveDeclared(e.fragmentShaderPath, "fragmentShader");
     resolveDeclared(e.vertexShaderPath, "vertexShader");
     resolveDeclared(e.previewPath, "preview");
+    // A REFUSED fragment path fails the whole pack, unlike a merely MISSING one.
+    // Tolerating a missing frag is a deliberate live-reload affordance (the
+    // author is mid-edit and the file will appear); a refused one is an attack
+    // signal, and the pack can never become valid without a metadata edit — so
+    // registering it would put a permanently-unrenderable entry in the settings
+    // catalogue with no way for the user to act on it.
+    if (fragDeclared && e.fragmentShaderPath.isEmpty()) {
+        qCWarning(lcRegistry).noquote() << "Animation effect" << e.id
+                                        << "declared a fragmentShader outside its own directory — refusing the pack";
+        return std::nullopt;
+    }
 
     // Resolve user-texture paths to absolute form once at scan time —
     // mirrors fragmentShaderPath handling. This avoids per-leg
@@ -260,7 +271,7 @@ std::optional<AnimationShaderEffect> parseEffect(const QString& effectDir, const
             if (tex.path.isEmpty())
                 continue;
             const auto validated = validateTexturePathWithinEffectDir(tex.path, effectDir, e.id,
-                                                                      PhosphorFsLoader::AbsolutePathPolicy::Reject);
+                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
             if (!validated) {
                 // Clear BOTH path and wrap so the slot is internally
                 // coherent — `translateAnimationParams` skips empty-path
@@ -679,16 +690,11 @@ QVariantMap AnimationShaderRegistry::translateAnimationParams(const AnimationSha
             const QString candidate = pathOverride->toString();
             if (candidate.isEmpty()) {
                 // Empty-string override = suppress the pack default for the slot.
-                // NOT an explicit clear: an empty path skips BOTH keys below.
-                //
-                // What that means depends on the CONSUMER, and there are two with
-                // different rules. The daemon's ShaderEffect treats a missing key as
-                // "no change", so a slot it has already bound keeps its texture
-                // across a params re-push, and clearing it would need the key
-                // PRESENT with an empty value — which this path deliberately does not
-                // emit. The kwin transition path instead rebuilds slot state on every
-                // install and reads the key unconditionally, so for it an absent key
-                // means UNBOUND. Do not restate this as one universal contract.
+        // NOT an explicit clear: an empty path skips BOTH keys below, and the
+        // consumer's contract is "missing key = no change", so a slot the
+        // consumer has already bound keeps its existing texture across a params
+        // re-push. Clearing a bound slot needs the key PRESENT with an empty
+        // value, which this path deliberately does not emit.
                 // The pack-default wrap (if any) is intentionally
                 // dropped because wrap is meaningless without a bound
                 // texture — emitting a wrap-only key would attach a
@@ -732,7 +738,7 @@ QVariantMap AnimationShaderRegistry::translateAnimationParams(const AnimationSha
                 }
             } else {
                 const auto validated = validateTexturePathWithinEffectDir(candidate, effect.sourceDir, effect.id,
-                                                                          PhosphorFsLoader::AbsolutePathPolicy::Trust);
+                                                                  PhosphorFsLoader::AbsolutePathPolicy::Trust);
                 if (!validated) {
                     // Rejected override clears BOTH path and wrap for
                     // this slot — same coherence rule parseEffect
@@ -753,16 +759,15 @@ QVariantMap AnimationShaderRegistry::translateAnimationParams(const AnimationSha
             // shader-profile JSON), and taking the value verbatim meant a typo
             // reached `wrapStringToEnum` and was silently coerced to clamp with no
             // diagnostic — while the identical typo in metadata.json warned.
-            // Empty and rejected tokens both omit the wrap key. Consumer-dependent
-            // again: the kwin path then binds clamp, while a daemon ShaderEffect
-            // keeps whatever wrap it last received, because it only reacts to a key
-            // that is present. Not "falls back to clamp" unconditionally.
+            // Empty clears to the runtime default; a non-vocabulary token is
+            // rejected and also clears, rather than emitting garbage downstream.
             if (candidateWrap.isEmpty()
                 || PhosphorAnimationShaders::AnimationShaderContract::isValidWrapToken(candidateWrap)) {
                 wrap = candidateWrap;
             } else {
-                qCWarning(lcRegistry) << "Animation effect" << effect.id << "runtime override wrap value"
-                                      << candidateWrap << "rejected (not clamp/repeat/mirror) — wrap key omitted";
+                qCWarning(lcRegistry)
+                    << "Animation effect" << effect.id << "runtime override wrap value" << candidateWrap
+                    << "rejected (not clamp/repeat/mirror) — falling back to the runtime default";
                 wrap.clear();
             }
         }

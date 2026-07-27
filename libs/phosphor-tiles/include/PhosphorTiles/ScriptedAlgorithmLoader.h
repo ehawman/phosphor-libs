@@ -59,14 +59,6 @@ public:
     /// never reached, assert nothing, and still pass its non-vacuity check.
     static constexpr int MaxWatchedFilesPerDir = 100;
 
-    /// Hard cap on scripts REGISTERED per rescan, summed across every
-    /// registered directory. Header-visible for the same reason as
-    /// MaxWatchedFilesPerDir: a test pinning the cap must read the real
-    /// constant so a bump cannot silently disarm it. The registration count
-    /// is a safe basis only because the considered-count is already bounded
-    /// per directory by MaxWatchedFilesPerDir (see the .cpp comment).
-    static constexpr int MaxScripts = 10'000;
-
     /**
      * @brief Construct a loader for @p subdirectory under XDG data dirs.
      *

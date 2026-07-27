@@ -347,7 +347,7 @@ private:
                     continue;
                 }
             }
-            // else: unchanged and still registered — leave the registry entry as-is.
+            // else: unchanged — leave the registry entry as-is.
 
             // Recorded only once this loader is known to own the id, so the
             // removal filter below stays an accurate "packs THIS loader

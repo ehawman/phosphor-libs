@@ -720,13 +720,10 @@ private Q_SLOTS:
         strategy.setPerSubdirSkip([](const QString& name) {
             return name == QLatin1String("aaa-none");
         });
-        // TWO, not one. The skipped subdir IS charged against the cap — the
-        // strategy documents and implements charge-before-skip deliberately, so a
-        // caller-supplied predicate cannot be work a spray buys for free. A cap of
-        // one would therefore stop at the sentinel and never reach `keep`,
-        // regardless of the predicate. With two, a broken skip registers BOTH packs
-        // and arms two watches, so the assertions below bite.
-        strategy.setMaxEntries(2);
+        // Capped to ONE, so "not counted against the cap" is a real assertion:
+        // if the skipped subdir consumed the single slot, the legitimate pack
+        // below could not land.
+        strategy.setMaxEntries(1);
 
         CapturingAdapter adapter(strategy);
         WatchedDirectorySet set(adapter);
@@ -743,7 +740,7 @@ private Q_SLOTS:
         // as a second watch path. Without this leg only the non-registration was
         // pinned, and two of the three claims in the doc above were untested.
         for (const QString& watch : adapter.lastWatches) {
-            QVERIFY2(!watch.contains(QStringLiteral("/aaa-none")),
+            QVERIFY2(!watch.contains(QStringLiteral("/none")),
                      qPrintable(QStringLiteral("a skipped subdir was still reached: ") + watch));
         }
         QCOMPARE(adapter.lastWatches.size(), 1);

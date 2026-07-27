@@ -133,10 +133,8 @@ registry.refresh();
 - **Watcher is opt-in.** `LiveReload::On` installs a
   `QFileSystemWatcher` on every scanned directory (or its parent, if
   the target doesn't exist yet, so fresh installs that create the
-  user-data dir later still pick up edits without a restart). The enable is
-  a set-wide ONE-WAY latch: a later `LiveReload::Off` call never disarms an
-  already-armed set. A test that must not watch should never pass `On`, or
-  should destroy and rebuild the set.
+  user-data dir later still pick up edits without a restart). `LiveReload::Off`
+  disables it for tests.
 - **Path containment is one shared function.** Every pack parser that resolves a
   declared path routes through `resolveWithinDirectory`. There is exactly one
   correct way to write that check: `QDir::filePath` returns an absolute argument
