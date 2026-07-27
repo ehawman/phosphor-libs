@@ -205,25 +205,17 @@ void StatusNotifierHost::Private::registerHost()
     // briefly gone (a Plasma restart), not just under test. `isServiceRegistered`
     // asks the bus daemon, which is always present and answers immediately, and
     // the call below is built as a plain message so nothing introspects at all.
-    const bool watcherPresent = iface->isServiceRegistered(watcherService()).value();
+    const bool watcherPresent =
+        bus.interface() != nullptr && bus.interface()->isServiceRegistered(kWatcherService()).value();
     if (isFirstRegistration) {
         qCInfo(lcSniHost) << "host name registered:" << hostServiceName << "watcher present?" << watcherPresent;
     }
     if (watcherPresent) {
-        QDBusMessage registerCall = QDBusMessage::createMethodCall(watcherService(), watcherPath(), watcherInterface(),
-                                                                   QStringLiteral("RegisterStatusNotifierHost"));
+        QDBusMessage registerCall = QDBusMessage::createMethodCall(
+            kWatcherService(), kWatcherPath(), kWatcherInterface(), QStringLiteral("RegisterStatusNotifierHost"));
         registerCall << hostServiceName;
-        // Surface a rejected host registration: silently dropping the reply
-        // would leave IsStatusNotifierHostRegistered false with a clean log.
-        auto* registerWatcher = new QDBusPendingCallWatcher(bus.asyncCall(registerCall), q);
-        QObject::connect(registerWatcher, &QDBusPendingCallWatcher::finished, q, [](QDBusPendingCallWatcher* w) {
-            w->deleteLater();
-            const QDBusPendingReply<> reply = *w;
-            if (reply.isError()) {
-                qCWarning(lcSniHost) << "RegisterStatusNotifierHost rejected:" << reply.error().message();
-            }
-        });
-        seedExistingItems(false);
+        bus.asyncCall(registerCall);
+        seedExistingItems();
     } else if (!isFirstRegistration) {
         // Deferred-retry path: the watcher disappeared between our
         // initial registration and this re-registration call. The
