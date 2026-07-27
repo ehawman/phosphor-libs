@@ -43,8 +43,10 @@ constexpr int MaxWatchedFilesPerDir = ScriptedAlgorithmLoader::MaxWatchedFilesPe
 // already bounded upstream: `validatedLuauFiles` caps files considered per
 // directory at MaxWatchedFilesPerDir, so the total work a spray can buy is
 // 100 x N_dirs regardless of how many of those files survive. Typical script
-// counts are single digits; 10k is purely a DoS guard.
-static constexpr int kMaxScripts = 10'000;
+// counts are single digits; 10k is purely a DoS guard. Defined in the header
+// (test-visible) like MaxWatchedFilesPerDir; this is the same file-local
+// alias shape for the unqualified uses below.
+constexpr int MaxScripts = ScriptedAlgorithmLoader::MaxScripts;
 
 /// Scan strategy backing the loader's `WatchedDirectorySet`. Forwards
 /// the base's registered directory list verbatim. The list is kept up
@@ -336,7 +338,7 @@ QStringList ScriptedAlgorithmLoader::performScan(const QStringList& directoriesI
         // pack registries inherit it from the latter rather than implementing
         // it themselves). Re-checked inside loadFromDirectory so a single dir
         // dropping us at the cap stops mid-iteration too.
-        if (m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
+        if (m_scriptIdToPath.size() >= MaxScripts) {
             capTripped = true;
             break;
         }
@@ -354,19 +356,12 @@ QStringList ScriptedAlgorithmLoader::performScan(const QStringList& directoriesI
     // directory, so a cap reached while scanning the LAST directory (where
     // loadFromDirectory bails mid-iteration silently) would otherwise leave
     // capTripped false and the operator with a silently truncated registry.
-    //
-    // Boundary note: this heuristic also fires when a corpus scanned to
-    // completion holds EXACTLY MaxScripts scripts with nothing skipped, so the
-    // "later scripts skipped" warning below is slightly inaccurate in that one
-    // case. Accepted rather than threading a bail-flag out of loadFromDirectory
-    // for a boundary that needs ~100 registered directories to reach: the only
-    // consequence is one over-cautious log line, never data loss.
-    if (!capTripped && m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
+    if (!capTripped && m_scriptIdToPath.size() >= MaxScripts) {
         capTripped = true;
     }
     if (capTripped) {
         qCWarning(PhosphorTiles::lcTilesLib).nospace()
-            << "ScriptedAlgorithmLoader: reached script cap (" << ScriptedAlgorithmLoader::MaxScripts
+            << "ScriptedAlgorithmLoader: reached script cap (" << MaxScripts
             << ") — later scripts skipped to protect the GUI thread. Prune the watched algorithm directories or raise "
                "MaxScripts.";
     }
@@ -482,7 +477,7 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
         // scan (e.g. a single user dir holding > MaxScripts entries).
         // The outer loop in performScan logs the warning once at the
         // dir boundary; here we silently stop to keep log noise low.
-        if (m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
+        if (m_scriptIdToPath.size() >= MaxScripts) {
             return;
         }
         // Two layered checks, intentionally not redundant:
@@ -529,8 +524,11 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
         // change at all.
         const ScriptStamp prev = prevStamps.value(fullPath);
         const QFileInfo scriptInfo(fullPath);
+        // `isUser` is part of the key: reuse must not carry a stale trust
+        // classification (and with it the wrong VM) across a scan where the
+        // path's user/system classification flipped.
         const bool stampMatches = !prev.id.isEmpty() && prev.size == scriptInfo.size()
-            && prev.mtimeMs == scriptInfo.lastModified().toMSecsSinceEpoch();
+            && prev.mtimeMs == scriptInfo.lastModified().toMSecsSinceEpoch() && prev.isUser == isUserDir;
         bool reusedExisting = false;
         if (stampMatches) {
             const TilingAlgorithm* live = m_registry->algorithm(prev.id);
@@ -634,8 +632,9 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
             m_registry->registerAlgorithm(scriptId, algo.release());
         }
         m_scriptIdToPath[scriptId] = fullPath;
-        m_scriptStamps.insert(fullPath,
-                              ScriptStamp{scriptId, scriptInfo.size(), scriptInfo.lastModified().toMSecsSinceEpoch()});
+        m_scriptStamps.insert(
+            fullPath,
+            ScriptStamp{scriptId, scriptInfo.size(), scriptInfo.lastModified().toMSecsSinceEpoch(), isUserDir});
 
         // qCDebug, not qCInfo: this fires once per script on every rescan,
         // including the ones the signature diff proves changed nothing, so at
