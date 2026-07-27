@@ -30,9 +30,9 @@ namespace PhosphorTiles {
 
 // Per-directory cap shared by loadFromDirectory() and the validated-files
 // helper used by the scan strategy. Defined in the header (and therefore
-// test-visible) so a bump cannot silently disarm the spray test that pins it;
-// this is a file-local alias for the unqualified uses below.
-constexpr int MaxWatchedFilesPerDir = ScriptedAlgorithmLoader::MaxWatchedFilesPerDir;
+// test-visible) so a bump cannot silently disarm the spray test that pins it.
+// Qualified at the use sites rather than aliased, so a sibling TU in a unity
+// build cannot collide on a namespace-scope name.
 
 // Hard cap on scripts REGISTERED per rescan, summed across every
 // registered directory. Same magnitude as DirectoryLoader::kMaxEntries and
@@ -44,9 +44,7 @@ constexpr int MaxWatchedFilesPerDir = ScriptedAlgorithmLoader::MaxWatchedFilesPe
 // directory at MaxWatchedFilesPerDir, so the total work a spray can buy is
 // 100 x N_dirs regardless of how many of those files survive. Typical script
 // counts are single digits; 10k is purely a DoS guard. Defined in the header
-// (test-visible) like MaxWatchedFilesPerDir; this is the same file-local
-// alias shape for the unqualified uses below.
-constexpr int MaxScripts = ScriptedAlgorithmLoader::MaxScripts;
+// (test-visible) like MaxWatchedFilesPerDir; qualified at the use sites.
 
 /// Scan strategy backing the loader's `WatchedDirectorySet`. Forwards
 /// the base's registered directory list verbatim. The list is kept up
@@ -338,7 +336,7 @@ QStringList ScriptedAlgorithmLoader::performScan(const QStringList& directoriesI
         // pack registries inherit it from the latter rather than implementing
         // it themselves). Re-checked inside loadFromDirectory so a single dir
         // dropping us at the cap stops mid-iteration too.
-        if (m_scriptIdToPath.size() >= MaxScripts) {
+        if (m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
             capTripped = true;
             break;
         }
@@ -356,12 +354,19 @@ QStringList ScriptedAlgorithmLoader::performScan(const QStringList& directoriesI
     // directory, so a cap reached while scanning the LAST directory (where
     // loadFromDirectory bails mid-iteration silently) would otherwise leave
     // capTripped false and the operator with a silently truncated registry.
-    if (!capTripped && m_scriptIdToPath.size() >= MaxScripts) {
+    //
+    // Boundary note: this heuristic also fires when a corpus scanned to
+    // completion holds EXACTLY MaxScripts scripts with nothing skipped, so the
+    // "later scripts skipped" warning below is slightly inaccurate in that one
+    // case. Accepted rather than threading a bail-flag out of loadFromDirectory
+    // for a boundary that needs ~100 registered directories to reach: the only
+    // consequence is one over-cautious log line, never data loss.
+    if (!capTripped && m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
         capTripped = true;
     }
     if (capTripped) {
         qCWarning(PhosphorTiles::lcTilesLib).nospace()
-            << "ScriptedAlgorithmLoader: reached script cap (" << MaxScripts
+            << "ScriptedAlgorithmLoader: reached script cap (" << ScriptedAlgorithmLoader::MaxScripts
             << ") — later scripts skipped to protect the GUI thread. Prune the watched algorithm directories or raise "
                "MaxScripts.";
     }
@@ -477,7 +482,7 @@ void ScriptedAlgorithmLoader::loadFromDirectory(const QString& dir, bool isUserD
         // scan (e.g. a single user dir holding > MaxScripts entries).
         // The outer loop in performScan logs the warning once at the
         // dir boundary; here we silently stop to keep log noise low.
-        if (m_scriptIdToPath.size() >= MaxScripts) {
+        if (m_scriptIdToPath.size() >= ScriptedAlgorithmLoader::MaxScripts) {
             return;
         }
         // Two layered checks, intentionally not redundant:
