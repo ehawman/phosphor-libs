@@ -306,12 +306,12 @@ AnimationShaderEffect AnimationShaderEffect::fromJson(const QJsonObject& obj)
     // empty (that slot falls back to the default); an originally-empty entry is
     // the explicit "default for this slot" marker and toJson re-emits it, so
     // dropping one broke alignment on the very next load of a saved pack.
-    const QJsonArray wrapsArr = arrayOrWarn("bufferWraps");
+    const QJsonArray wrapsArr = obj.value(QLatin1String("bufferWraps")).toArray();
     for (const QJsonValue& v : wrapsArr) {
         e.bufferWraps.append(validatedWrap(v.toString(), "bufferWraps"));
     }
     e.bufferFilter = validatedFilter(obj.value(QLatin1String("bufferFilter")).toString(), "bufferFilter");
-    const QJsonArray filtersArr = arrayOrWarn("bufferFilters");
+    const QJsonArray filtersArr = obj.value(QLatin1String("bufferFilters")).toArray();
     for (const QJsonValue& v : filtersArr) {
         e.bufferFilters.append(validatedFilter(v.toString(), "bufferFilters"));
     }

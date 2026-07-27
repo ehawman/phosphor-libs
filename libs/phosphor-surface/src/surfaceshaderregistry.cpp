@@ -161,17 +161,17 @@ std::optional<SurfaceShaderEffect> parseEffect(const QString& effectDir, const Q
     // compiles nothing) rather than reading source from outside the pack.
     if (!e.fragmentShaderPath.isEmpty()) {
         const auto validated = validateTexturePathWithinEffectDir(e.fragmentShaderPath, effectDir, e.id,
-                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
+                                                                  PhosphorFsLoader::AbsolutePathPolicy::Reject);
         e.fragmentShaderPath = validated.value_or(QString());
     }
     if (!e.vertexShaderPath.isEmpty()) {
         const auto validated = validateTexturePathWithinEffectDir(e.vertexShaderPath, effectDir, e.id,
-                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
+                                                                  PhosphorFsLoader::AbsolutePathPolicy::Reject);
         e.vertexShaderPath = validated.value_or(QString());
     }
     if (!e.previewPath.isEmpty()) {
         const auto validated = validateTexturePathWithinEffectDir(e.previewPath, effectDir, e.id,
-                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
+                                                                  PhosphorFsLoader::AbsolutePathPolicy::Reject);
         e.previewPath = validated.value_or(QString());
     }
 
@@ -191,8 +191,8 @@ std::optional<SurfaceShaderEffect> parseEffect(const QString& effectDir, const Q
     for (auto& tex : e.textures) {
         if (tex.path.isEmpty())
             continue;
-        const auto validated = validateTexturePathWithinEffectDir(tex.path, effectDir, e.id,
-                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
+        const auto validated =
+            validateTexturePathWithinEffectDir(tex.path, effectDir, e.id, PhosphorFsLoader::AbsolutePathPolicy::Reject);
         if (!validated) {
             // Clear BOTH path and wrap so the slot is internally
             // coherent — `translateSurfaceParams` skips empty-path
@@ -245,7 +245,7 @@ std::optional<SurfaceShaderEffect> parseEffect(const QString& effectDir, const Q
                 // missing file both funnel to the fail-closed single-pass
                 // fallback below rather than reading source outside the pack.
                 const auto validated = validateTexturePathWithinEffectDir(bufPath, effectDir, e.id,
-                                                              PhosphorFsLoader::AbsolutePathPolicy::Reject);
+                                                                          PhosphorFsLoader::AbsolutePathPolicy::Reject);
                 if (validated && QFile::exists(*validated)) {
                     resolved.append(*validated);
                 } else if (!validated) {
@@ -642,11 +642,11 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
             const QString candidate = pathOverride->toString();
             if (candidate.isEmpty()) {
                 // Empty-string override = suppress the pack default for the slot.
-        // NOT an explicit clear: an empty path skips BOTH keys below, and the
-        // consumer's contract is "missing key = no change", so a slot the
-        // consumer has already bound keeps its existing texture across a params
-        // re-push. Clearing a bound slot needs the key PRESENT with an empty
-        // value, which this path deliberately does not emit. Drop the
+                // NOT an explicit clear: an empty path skips BOTH keys below, and the
+                // consumer's contract is "missing key = no change", so a slot the
+                // consumer has already bound keeps its existing texture across a params
+                // re-push. Clearing a bound slot needs the key PRESENT with an empty
+                // value, which this path deliberately does not emit. Drop the
                 // pack-default wrap too (meaningless without a bound texture),
                 // matching the both-or-neither coherence rule the rejection
                 // branches below apply; the empty path also skips emit at the
@@ -689,7 +689,7 @@ QVariantMap SurfaceShaderRegistry::translateSurfaceParams(const SurfaceShaderEff
                 }
             } else {
                 const auto validated = validateTexturePathWithinEffectDir(candidate, effect.sourceDir, effect.id,
-                                                                  PhosphorFsLoader::AbsolutePathPolicy::Trust);
+                                                                          PhosphorFsLoader::AbsolutePathPolicy::Trust);
                 if (!validated) {
                     // Rejected override clears BOTH path and wrap for this
                     // slot — same coherence rule parseEffect applies. Skip
