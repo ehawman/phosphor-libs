@@ -29,7 +29,7 @@ function(pa_add_test _name)
     # XDG sandbox phosphor_apply_test_isolation just installed.
     phosphor_append_test_environment(${_name}
         "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphoranimation.debug=false")
+        "QT_LOGGING_RULES=phosphoranimation.*.debug=false")
     set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation")
 endfunction()
 
@@ -84,7 +84,7 @@ function(paq_add_test _name)
     # XDG sandbox phosphor_apply_test_isolation just installed.
     phosphor_append_test_environment(${_name}
         "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphoranimation.debug=false")
+        "QT_LOGGING_RULES=phosphoranimation.*.debug=false")
     set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation;phosphoranimation-qml")
 endfunction()
 
@@ -121,7 +121,7 @@ function(pas_add_test _name)
     # XDG sandbox phosphor_apply_test_isolation just installed.
     phosphor_append_test_environment(${_name}
         "QT_QPA_PLATFORM=offscreen"
-        "QT_LOGGING_RULES=phosphoranimation.debug=false")
+        "QT_LOGGING_RULES=phosphoranimation.*.debug=false;phosphoranimationshaders.*.debug=false")
     set_tests_properties(${_name} PROPERTIES LABELS "phosphoranimation;phosphoranimationshaders")
 endfunction()
 

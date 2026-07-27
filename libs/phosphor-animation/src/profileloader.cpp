@@ -326,6 +326,12 @@ void ProfileLoader::requestRescan()
 
 void ProfileLoader::rescanNow()
 {
+    // Guarded (like requestRescan) so a call re-entering during the
+    // destructor's clearOwner emission cannot re-register the entries the
+    // teardown just removed.
+    if (m_destroying) {
+        return;
+    }
     m_loader->rescanNow();
 }
 

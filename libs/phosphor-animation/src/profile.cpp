@@ -202,9 +202,12 @@ Profile Profile::fromJson(const QJsonObject& obj, const CurveRegistry& registry)
             // which is the same "guard that funds its own attack" shape the cap
             // exists to close. A 32-byte prefix keeps the warning readable-ish
             // while the hash keeps distinct long specs distinct.
-            const QByteArray specKey =
-                QByteArrayLiteral("curve/unresolved/") + spec.left(32).toUtf8() + QByteArray::number(qHash(spec), 16);
-            if (!p.curve && shouldWarnOnce(specKey)) {
+            // Built only on the FAILURE branch: this parse runs uncached on
+            // the daemon's ~30 Hz settings republish path, and the common
+            // success case must not pay the allocation + full-string hash.
+            if (!p.curve
+                && shouldWarnOnce(QByteArrayLiteral("curve/unresolved/") + spec.left(32).toUtf8()
+                                  + QByteArray::number(qHash(spec), 16))) {
                 // Rate-limited like the numeric-field diagnostics, and for a
                 // sharper reason: a Global profile naming a user curve that is
                 // not registered YET is a documented normal state during
