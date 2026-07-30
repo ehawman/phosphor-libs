@@ -82,7 +82,7 @@ void AutotileEngine::notifyAlgorithmWindowAdded(PhosphorTiles::TilingState* stat
     }
 }
 
-bool AutotileEngine::insertShouldFloat(const QString& windowId, const QString& screenIdHint) const
+bool AutotileEngine::insertShouldFloat(const QString& windowId, const QString& screenId) const
 {
     // A window ARRIVING from another state was already managed, so the open-time
     // "Float this app" rule has nothing to say about it — it carries the float
@@ -93,11 +93,8 @@ bool AutotileEngine::insertShouldFloat(const QString& windowId, const QString& s
     if (m_migrationArrival && m_migrationArrival->windowId == windowId) {
         return m_migrationArrival->wasFloating;
     }
-    // A genuine open consults the rule. The screen hint travels with it because the
-    // daemon's resolver consults the service and the snap engine first (stale snap
-    // state would resolve the wrong screen), and on the insert path nothing has
-    // keyed the window to a screen yet.
-    return m_floatPredicate && m_floatPredicate(windowId, screenIdHint);
+    // A genuine open consults the rule.
+    return m_floatPredicate && m_floatPredicate(windowId, screenId);
 }
 
 bool AutotileEngine::insertWindow(const QString& windowId, const QString& screenId)

@@ -513,7 +513,10 @@ public:
      * ScreenId / ActiveLayout stamp past its resolver's snap-first precedence
      * and past the consults that run before this engine keys the window.
      */
-    using FloatPredicate = std::function<bool(const QString& windowId, const QString& screenIdHint)>;
+    /// Takes the OPENING SCREEN as well, so the resolver can stamp ScreenId
+    /// and derive Mode — without which a rule pairing either with Float is
+    /// silently inert.
+    using FloatPredicate = std::function<bool(const QString& windowId, const QString& screenId)>;
 
     void setFloatPredicate(FloatPredicate predicate)
     {
@@ -1530,10 +1533,7 @@ private:
 
     /// The float state @p windowId must be inserted with: the live state it
     /// carried across a migration, else the open-time "Float this app" rule.
-    /// @p screenIdHint is the screen the window is being inserted onto, handed to
-    /// the rule predicate so its ScreenId / ActiveLayout context resolves before
-    /// the engine has keyed the window.
-    bool insertShouldFloat(const QString& windowId, const QString& screenIdHint) const;
+    bool insertShouldFloat(const QString& windowId, const QString& screenId) const;
 
     QSet<QString> m_autotileScreens;
     QString m_algorithmId;
