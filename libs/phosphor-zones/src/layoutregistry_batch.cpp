@@ -24,7 +24,20 @@ namespace PWR = PhosphorRules;
 
 using namespace RuleHelpers;
 
-namespace {
+void LayoutRegistry::clearAutotileAssignments()
+{
+    // Flip every Autotile assignment rule to Snapping (preserving both layout
+    // fields) and drop autotile quick-layout slots.
+    QList<PWR::Rule> updated = m_ruleStore->ruleSet().rules();
+    // Dedup on the FULL context dims, activity included — see
+    // purgeSnappingLayoutFromAssignments above for the duplicate-emit hazard
+    // this guards against. Dropping the activity (as this did) collapses two
+    // rules differing only in activity into one emit, and resolves the
+    // survivor under m_currentActivity, so an Activity- or Combined-pinned
+    // rule reports the layout of a wider Desktop/Monitor rule instead. The
+    // batch driver was fixed the same way.
+    QSet<ContextDims> affected;
+    bool changed = false;
 
 // One walk, both directions. @p shouldFlip selects the entries to convert and
 // @p target is the mode they are rewritten to; both layout fields are carried
@@ -78,9 +91,8 @@ int flipAssignmentModes(QList<PWR::Rule>& updated, QSet<QPair<QString, int>>& af
         rule.actions = rebuiltActions;
         ++flipped;
 
-        // Recover (screen, desktop) for the layoutAssigned signal.
-        const ContextDims dims = decodeDims(rule.match);
-        affected.insert(qMakePair(dims.screenId, dims.virtualDesktop));
+        // Recover the rule's own context for the layoutAssigned signal.
+        affected.insert(decodeDims(rule.match));
     }
     return flipped;
 }
@@ -118,27 +130,18 @@ void LayoutRegistry::clearAutotileAssignments()
             qCWarning(lcZonesLib) << "clearAutotileAssignments: rule store refused to persist the flipped assignments";
         }
         writeQuickLayouts();
-        // Advisory emits: the layout pointer is always null, so these say "this
-        // context moved, re-resolve it" rather than carrying the new layout.
-        //
-        // A context rule with no screen dimension decodes to an empty screenId
-        // and is skipped: the per-screen subscribers cannot act on it, and the
-        // LayoutAdaptor would relay a screenLayoutChanged("") onto the bus. The
-        // screen-agnostic subscribers (drag adaptor, overlay refresh) therefore
-        // see nothing when a screenless rule is the ONLY entry a flip touched,
-        // which is what the settings-driven reconcile that follows covers.
-        for (const auto& [sid, desk] : std::as_const(affected)) {
-            if (sid.isEmpty()) {
-                continue;
-            }
-            qCDebug(lcZonesLib) << "clearAutotileAssignments: flipped to Snapping for screen=" << sid
-                                << "desktop=" << desk;
+        for (const ContextDims& dims : std::as_const(affected)) {
+            qCDebug(lcZonesLib) << "clearAutotileAssignments: flipped to Snapping for screen=" << dims.screenId
+                                << "desktop=" << dims.virtualDesktop << "activity=" << dims.activity;
             // Route through emitLayoutAssigned rather than a bare
             // layoutAssigned(…, nullptr): the flip PRESERVED each rule's
             // snapping layout, so observers should receive the layout the
             // context now resolves to, not a null pointer that reads as
-            // "no layout here".
-            emitLayoutAssigned(sid, desk, assignmentIdForScreen(sid, desk, m_currentActivity));
+            // "no layout here". Resolved under the rule's OWN activity, not a
+            // family-wide one, or the resolve cannot reach an activity-pinned
+            // rule at all.
+            emitLayoutAssigned(dims.screenId, dims.virtualDesktop,
+                               assignmentIdForScreen(dims.screenId, dims.virtualDesktop, dims.activity));
         }
         qCInfo(lcZonesLib) << "Cleared all autotile assignments";
     }
@@ -582,8 +585,12 @@ QHash<CombinedAssignmentKey, QString> LayoutRegistry::combinedAssignments() cons
     QHash<CombinedAssignmentKey, QString> result;
     for (const PWR::Rule& rule : m_ruleStore->ruleSet().rules()) {
         // Strict Combined-only classifier — Activity-only and Desktop-only
-        // rules stay in their own projections.
-        if (!hasEngineModeAction(rule) || !PWR::ContextRuleBridge::matchIsExactContextCombined(rule.match)) {
+        // rules stay in their own projections. The purity gate matches the
+        // family drop: the batch API must be blind to a MIXED rule in BOTH
+        // directions, or the round trip drops it on the read side and the
+        // rebuild appends a second pure rule at the same context.
+        if (!hasEngineModeAction(rule) || !PWR::ContextRuleBridge::matchIsExactContextCombined(rule.match)
+            || !isPureAssignmentRule(rule)) {
             continue;
         }
         const ContextDims dims = decodeDims(rule.match);
@@ -600,7 +607,8 @@ QHash<QPair<QString, int>, QString> LayoutRegistry::desktopAssignments() const
         // Use the same per-desktop family classifier the batch setter uses,
         // so a window-property rule carrying an engine-mode action plus an
         // incidental VirtualDesktop== predicate cannot leak in.
-        if (!hasEngineModeAction(rule) || !matchIsExactContextDesktop(rule.match)) {
+        // Purity gate for the same round-trip reason as combinedAssignments.
+        if (!hasEngineModeAction(rule) || !matchIsExactContextDesktop(rule.match) || !isPureAssignmentRule(rule)) {
             continue;
         }
         const ContextDims dims = decodeDims(rule.match);
@@ -620,7 +628,9 @@ QHash<QPair<QString, QString>, QString> LayoutRegistry::activityAssignments() co
         // vice versa) keyed by the same pair, silently losing one of
         // the rules. Combined rules live outside this projection and
         // are only reachable through the rule editor.
-        if (!hasEngineModeAction(rule) || !PWR::ContextRuleBridge::matchIsExactContextActivityStrict(rule.match)) {
+        // Purity gate for the same round-trip reason as combinedAssignments.
+        if (!hasEngineModeAction(rule) || !PWR::ContextRuleBridge::matchIsExactContextActivityStrict(rule.match)
+            || !isPureAssignmentRule(rule)) {
             continue;
         }
         const ContextDims dims = decodeDims(rule.match);
