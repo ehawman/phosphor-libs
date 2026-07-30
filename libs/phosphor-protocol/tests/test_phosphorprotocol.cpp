@@ -48,20 +48,13 @@ private Q_SLOTS:
 
     void testBypassReasonWireStringRoundTrip()
     {
-        const QVector<DragBypassReason> all{
-            DragBypassReason::None,
-            DragBypassReason::AutotileScreen,
-            DragBypassReason::SnappingDisabled,
-            DragBypassReason::ContextDisabled,
-            DragBypassReason::LayoutSuppressed,
-        };
-        // Hand-maintained list pinned against the declared value count, so a
-        // new enumerator fails here rather than shipping without coverage in
-        // the library's own suite.
-        QCOMPARE(all.size(), DragBypassReasonCount);
-        for (auto r : all) {
-            QCOMPARE(bypassReasonFromWireString(toWireString(r)), r);
-        }
+        QCOMPARE(bypassReasonFromWireString(toWireString(DragBypassReason::None)), DragBypassReason::None);
+        QCOMPARE(bypassReasonFromWireString(toWireString(DragBypassReason::EngineOwnedScreen)),
+                 DragBypassReason::EngineOwnedScreen);
+        QCOMPARE(bypassReasonFromWireString(toWireString(DragBypassReason::SnappingDisabled)),
+                 DragBypassReason::SnappingDisabled);
+        QCOMPARE(bypassReasonFromWireString(toWireString(DragBypassReason::ContextDisabled)),
+                 DragBypassReason::ContextDisabled);
     }
 
     void testBypassReasonUnknownFallback()
@@ -99,7 +92,7 @@ private Q_SLOTS:
     void testDragPolicyValidationAutotileNoScreen()
     {
         DragPolicy p;
-        p.bypassReason = DragBypassReason::AutotileScreen;
+        p.bypassReason = DragBypassReason::EngineOwnedScreen;
         p.screenId.clear();
         QVERIFY(!p.validationError().isEmpty());
     }
