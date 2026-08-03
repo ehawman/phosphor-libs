@@ -100,13 +100,12 @@ void TestScrollEngineSmoke::screensSetLifecycle()
     auto* engine = new ScrollEngine(nullptr, nullptr, &owner);
     QVERIFY(!engine->isEnabled());
     // Capability contract the daemon's layout-selection gates rest on: the
-    // strip has no layout concept, so the engine must keep the interface's
-    // default-false providesLayouts (snap and autotile override true).
-    // One call, not two: providesLayouts is virtual, so the cast added
-    // nothing — both lines were the identical dispatch through the identical
-    // vtable slot, and the second read as though it proved the interface view
-    // agrees with the concrete one.
-    QVERIFY(!engine->providesLayouts());
+    // strip consumes layouts as sizing TEMPLATES, never as placement (snap
+    // and autotile answer Placement). Asserted through the base pointer too
+    // — the daemon dispatches via IPlacementEngine*.
+    using LayoutSupport = PhosphorEngine::IPlacementEngine::LayoutSupport;
+    QCOMPARE(engine->layoutSupport(), LayoutSupport::Templates);
+    QCOMPARE(static_cast<PhosphorEngine::IPlacementEngine*>(engine)->layoutSupport(), LayoutSupport::Templates);
     QSignalSpy screensSpy(engine, &ScrollEngine::scrollingScreensChanged);
 
     QSignalSpy enabledSpy(engine, &ScrollEngine::enabledChanged);
