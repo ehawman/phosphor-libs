@@ -884,9 +884,98 @@ void ScrollEngine::toggleFocusedFloatAs(const PhosphorEngine::NavigationContext&
     toggleWindowFloat(windowId, screen);
 }
 
-// ── Scroll-specific vocabulary lives in engine_verbs.cpp ────────────────────
-// The P_SCROLL_VERB one-liner family (focus/move/consume/center/width/height
-// verbs) moved there wholesale; P_SCROLL_RESOLVE comes from the shared
-// scrollverbresolve_p.h and is deliberately not #undef'd (unity build).
+void ScrollEngine::toggleWindowedFullscreen(const QString& screenId)
+{
+    // Hand-expanded (not P_SCROLL_VERB): like toggleColumnTabbed, the op is
+    // layout-neutral and never reads layout params.
+    const QString screen = resolveOperationScreen(screenId);
+    ScrollState* state = screen.isEmpty() ? nullptr : stateForKey(currentKeyForScreen(screen), false);
+    if (!state || state->strip().isEmpty()) {
+        Q_EMIT navigationFeedback(false, QStringLiteral("fullscreen"), QStringLiteral("no_windows"), QString(),
+                                  QString(), screen);
+        return;
+    }
+    const QString sourceWindow = state->strip().activeWindowId();
+    const bool changed = state->strip().toggleActiveWindowedFullscreen();
+    if (changed) {
+        // The flag never moves a rect; applyLayout's emit-on-change gate has
+        // its own windowed-fullscreen leg (m_lastAppliedWindowedFs) so the
+        // flip reaches the compositor on an otherwise motionless strip.
+        applyLayout(screen, true);
+        Q_EMIT placementChanged(screen);
+    }
+    Q_EMIT navigationFeedback(changed, QStringLiteral("fullscreen"), changed ? QString() : QStringLiteral("no_target"),
+                              sourceWindow, changed ? state->strip().activeWindowId() : QString(), screen);
+}
+
+void ScrollEngine::clearWindowedFullscreen(const QString& windowId)
+{
+    const QString id = canonicalizeForLookup(windowId);
+    ScrollState* state = stateForWindow(id);
+    if (!state || !state->strip().setWindowedFullscreen(id, false)) {
+        return;
+    }
+    const QString screen = m_states.keyForWindow(id).screenId;
+    if (!screen.isEmpty()) {
+        applyLayout(screen, false);
+        Q_EMIT placementChanged(screen);
+    }
+}
+
+void ScrollEngine::cycleColumnPresetWidth(int delta, const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().cycleActiveColumnPresetWidth(delta, params), "resize");
+}
+
+void ScrollEngine::adjustColumnWidth(qreal deltaPercent, const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().adjustActiveColumnWidth(deltaPercent, params), "resize");
+}
+
+void ScrollEngine::toggleMaximizeColumn(const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().toggleMaximizeActiveColumn(params), "resize");
+}
+
+void ScrollEngine::expandColumnToAvailableWidth(const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().expandActiveColumnToAvailableWidth(params), "resize");
+}
+
+void ScrollEngine::cycleWindowPresetHeight(int delta, const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().cycleActiveWindowPresetHeight(delta, params), "resize");
+}
+
+void ScrollEngine::adjustWindowHeight(qreal deltaPercent, const QString& screenId)
+{
+    P_SCROLL_VERB(screenId, state->strip().adjustActiveWindowHeight(deltaPercent, params), "resize");
+}
+
+void ScrollEngine::resetWindowHeights(const QString& screenId)
+{
+    // Hand-expanded (not P_SCROLL_VERB): the op never reads layout params,
+    // and the macro's resolve pays a ScreenManager query plus a
+    // context-gap-provider invocation per call — same reasoning as
+    // snapAllWindows.
+    const QString screen = resolveOperationScreen(screenId);
+    ScrollState* state = screen.isEmpty() ? nullptr : stateForKey(currentKeyForScreen(screen), false);
+    if (!state || state->strip().isEmpty()) {
+        Q_EMIT navigationFeedback(false, QStringLiteral("resize"), QStringLiteral("no_windows"), QString(), QString(),
+                                  screen);
+        return;
+    }
+    const QString sourceWindow = state->strip().activeWindowId();
+    const bool changed = state->strip().resetActiveColumnHeights();
+    if (changed) {
+        applyLayout(screen, true);
+        Q_EMIT placementChanged(screen);
+    }
+    Q_EMIT navigationFeedback(changed, QStringLiteral("resize"), changed ? QString() : QStringLiteral("no_target"),
+                              sourceWindow, changed ? state->strip().activeWindowId() : QString(), screen);
+}
+
+#undef P_SCROLL_VERB
+#undef P_SCROLL_RESOLVE
 
 } // namespace PhosphorScrollEngine
