@@ -522,10 +522,10 @@ bool ScrollEngine::moveActiveWindowAcrossBoundary(ScrollState* state, const QStr
     }
 
     applyLayout(screenId, false);
-    // Focus-after only when the mover actually landed: on the refusal path
-    // the user's focus never left the source, and activating the TARGET
-    // strip's active window would drag it to the neighbour output while the
-    // caller reports no_target.
+    // Focus flag gated on moverInserted, same rationale as m_activeScreen
+    // above: on the refusal path the crossing failed and is reported as
+    // failure, so the target's applyLayout must not yank compositor focus
+    // onto the other output's active window.
     applyLayout(target, moverInserted);
     Q_EMIT placementChanged(screenId);
     Q_EMIT placementChanged(target);
@@ -772,13 +772,14 @@ void ScrollEngine::snapAllWindows(const PhosphorEngine::NavigationContext& ctx)
                                   ctx.windowId, QString(), screen);
         return;
     }
-    // Every unfloatWindowInternal below re-focuses the strip onto the window
-    // it just pulled (its focusWindow call is unconditional), so after the
-    // loop the active column would be the LAST candidate — which is the
-    // sorted floating set's alphabetical tail, not anything the user chose —
-    // and the view would have re-anchored to it. Capture the real focus and
-    // put it back before the batch applies.
-    const QString priorActive = state->strip().activeWindowId();
+    // Capture the strip's active window BEFORE the pull:
+    // unfloatWindowInternal unconditionally focuses each window it inserts,
+    // and floatingWindows() is SORTED, so without a restore the focus (and
+    // the view anchor with it) lands on the lexicographically-greatest
+    // candidate — deterministic but arbitrary, and user-visible in the
+    // resulting scroll position. If the user's window is still in the strip
+    // after the pull, put the focus back.
+    const QString activeBefore = state->strip().activeWindowId();
     bool any = false;
     for (const QString& windowId : candidates) {
         // Batched: one relayout + one placementChanged for the whole pull,
@@ -786,10 +787,8 @@ void ScrollEngine::snapAllWindows(const PhosphorEngine::NavigationContext& ctx)
         any = unfloatWindowInternal(state, windowId, screen, /*applyAfter=*/false) || any;
     }
     if (any) {
-        // Params resolved only on this arm — the no-op press stays free,
-        // which is why this verb hand-expands the resolve.
-        if (!priorActive.isEmpty() && state->strip().containsWindow(priorActive)) {
-            state->strip().focusWindow(priorActive, layoutParamsForScreen(screen));
+        if (!activeBefore.isEmpty() && state->strip().containsWindow(activeBefore)) {
+            state->strip().focusWindow(activeBefore, layoutParamsForScreen(screen));
         }
         applyLayout(screen, false);
         Q_EMIT placementChanged(screen);
