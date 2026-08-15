@@ -788,6 +788,11 @@ void ScrollEngine::refreshConfigFromSettings()
         (center >= 0 && center <= 2) ? static_cast<CenterFocusedColumn>(center) : CenterFocusedColumn::Never;
     m_alwaysCenterSingleColumn = settings->scrollingAlwaysCenterSingleColumn();
     m_cropStraddlers = settings->scrollingCropStraddlers();
+    // The TRI-STATE intent, kept as-is. Auto is deliberately NOT collapsed
+    // here: there is no work area at this point, and collapsing it would
+    // freeze one screen's verdict for every screen.
+    const int axisIntent = settings->scrollingStripAxis();
+    m_stripAxis = (axisIntent >= 0 && axisIntent <= 2) ? axisIntent : 0;
 
     // Edge auto-scroll. Bounded rather than raw: a zero or negative trigger
     // width would divide by zero in the ramp, and a non-positive speed would
