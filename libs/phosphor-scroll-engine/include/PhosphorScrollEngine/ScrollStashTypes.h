@@ -6,10 +6,10 @@
 #include <PhosphorScrollEngine/ScrollTypes.h>
 
 #include <PhosphorEngine/EngineTypes.h>
-#include <PhosphorProtocol/ScrollAxisEnum.h>
 #include <PhosphorEngine/IPlacementEngine.h>
 
-#include <QElapsedTimer>
+#include <PhosphorProtocol/ScrollAxisEnum.h>
+
 #include <QString>
 #include <QVector>
 
