@@ -118,7 +118,7 @@ struct PHOSPHORPROTOCOLTYPES_EXPORT TileRequestEntry
     QString tabFrom;
     /// Scrolling mode: this batch's view travel is USER-DRIVEN continuous
     /// motion (the drag edge auto-scroll heartbeat, ~60 Hz), not a discrete
-    /// scroll verb. The effect must apply `viewDeltaX` directly — no view
+    /// scroll verb. The effect must apply `viewDelta` directly — no view
     /// animation leg, no strip shader pass — because the per-tick commits ARE
     /// the motion. Animating on top retargets a leg every 16 ms, which on a
     /// stateless (duration) curve resets its clock and zeroes its velocity

@@ -227,11 +227,11 @@ public:
     /// interface's no-op default) — but a screen flipping OUT of autotile
     /// still has to tell the incoming engine which window the user was on.
     QString managedFocusedWindow(const QString& screenId) const override;
-    /// The desktop capturedWindowOrder / managedFocusedWindow actually read for
-    /// this screen, sticky pin included. See the interface doc.
-    int managedDesktopForScreen(const QString& screenId) const override
+    /// The desktop this engine has pinned this screen to, or 0. See the
+    /// interface doc for why the gate compares the PIN and not the resolved key.
+    int stickyPinnedDesktopForScreen(const QString& screenId) const override
     {
-        return currentKeyForScreen(screenId).desktop;
+        return m_context.stickyPinnedDesktop(screenId);
     }
     bool isModeSpecificFloated(const QString& windowId) const override
     {
@@ -368,11 +368,14 @@ public:
     void pruneStatesForActivities(const QStringList& validActivities) override;
 
     /**
+     * @brief Prune PhosphorTiles::TilingState entries for a permanently removed monitor
+     *
      * Prune every TilingState (all desktops/activities) whose screen is the
      * removed physical output or one of its virtual sub-screens.
      * updateEngineScreens only reaps CURRENT-context states, so without
      * this the sibling-context states of an unplugged monitor would leak
-     * and resurface ghost tiles when the connector returns.
+     * and resurface ghost tiles when the connector returns. Mirrors
+     * SnapEngine::pruneStatesForRemovedScreen.
      */
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
 

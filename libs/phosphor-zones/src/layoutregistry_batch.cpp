@@ -24,57 +24,36 @@ namespace PWR = PhosphorRules;
 
 using namespace RuleHelpers;
 
-void LayoutRegistry::clearAutotileAssignments()
-{
-    // Flip every Autotile assignment rule to Snapping (preserving both layout
-    // fields) and drop autotile quick-layout slots.
-    QList<PWR::Rule> updated = m_ruleStore->ruleSet().rules();
-    // `affected` collects the FULL context dims for the debug log; the EMIT
-    // loop below dedupes on (screen, desktop) only. That collapse is
-    // deliberate and safe: the payload resolves under m_currentActivity and
-    // layoutAssigned carries no activity, so two rules differing only in
-    // activity would produce byte-identical signals, each re-running the
-    // daemon's full engine-screen re-derive. (An older shape resolved the
-    // payload under each rule's OWN activity, and there the per-activity
-    // dedupe key was load-bearing — that payload is gone.)
-    QSet<ContextDims> affected;
-    bool changed = false;
+namespace {
 
 // One walk, both directions. @p shouldFlip selects the entries to convert and
-// @p target is the mode they are rewritten to; both layout fields are carried
-// across verbatim, which is what lets the pair round-trip. Returns the flipped
-// rules through @p updated and the (screen, desktop) pairs to announce through
-// @p affected — dedup'ed, see purgeSnappingLayoutFromAssignments for the
-// duplicate-emit hazard that guards against. The caller commits and emits,
-// because the two directions differ in what else they persist.
+// @p target is the mode they are rewritten to; the layout fields (snapping,
+// tiling, scrolling template) are carried across verbatim, which is what lets
+// the pair round-trip. Returns the flipped rules through @p updated and the
+// full context dims to announce through @p affected. The caller commits and
+// emits, because the two directions differ in what else they persist.
 //
-// The rewrite replaces only the three assignment slots. A MIXED context rule
+// The rewrite replaces only the assignment slot actions. A MIXED context rule
 // (context match + SetEngineMode alongside SetOpacity / Float / Exclude /
 // LockContext / OverrideAnimation* / gap actions) must still flip — a mixed
 // autotile rule is a real autotile assignment and a global disable has to
 // neuter it — so the predicate deliberately does NOT gate on
 // isPureAssignmentRule the way the purge path at layoutregistry_assignments.cpp
 // does. Assigning makeAssignmentActions' output wholesale would therefore drop
-// every non-assignment action such a rule carries, in BOTH directions. Instead
-// the fresh slot actions are followed by every surviving non-slot action, in
-// their original order relative to each other (their position relative to the
-// slot actions is NOT preserved — survivors always follow the rebuilt slots).
-// Dropping a gap action here also changed the gap
-// fingerprint the settings layer watches, which re-entered the settings handler
-// mid-write; preserving the actions closes that re-entrancy exposure too.
+// every non-assignment action such a rule carries, in BOTH directions;
+// carryOverNonAssignmentActions preserves them. Dropping a gap action here
+// also changed the gap fingerprint the settings layer watches, which
+// re-entered the settings handler mid-write; preserving the actions closes
+// that re-entrancy exposure too.
 template<typename PredicateFn>
-int flipAssignmentModes(QList<PWR::Rule>& updated, QSet<QPair<QString, int>>& affected, AssignmentEntry::Mode target,
+int flipAssignmentModes(QList<PWR::Rule>& updated, QSet<ContextDims>& affected, AssignmentEntry::Mode target,
                         PredicateFn shouldFlip)
 {
     int flipped = 0;
     for (PWR::Rule& rule : updated) {
         // Context-assignment rules only — a window-property rule that
-        // legitimately carries a SetEngineMode action is not an assignment.
-        // MIXED rules ARE flipped: a context assigned to autotile must be
-        // cleared whether or not the user also hung a SetOpacity on it, and
-        // gating them out left "clear all autotile assignments" silently
-        // leaving such a context on autotile. Their extra actions survive
-        // because the rebuild below carries them across.
+        // legitimately carries a SetEngineMode action is not an assignment,
+        // so a global autotile disable has no business neutering it.
         if (!isContextAssignmentRule(rule)) {
             continue;
         }
@@ -82,15 +61,14 @@ int flipAssignmentModes(QList<PWR::Rule>& updated, QSet<QPair<QString, int>>& af
         if (!shouldFlip(entry)) {
             continue;
         }
-        // Flip to Snapping — preserve both layout fields so re-enabling
-        // autotile can restore the previous algorithm, and carry over
-        // everything that is not an assignment slot.
+        // Rewrite the slot actions to @p target — preserve all three layout
+        // fields so the flip can round-trip, and carry over everything that
+        // is not an assignment slot.
         const PWR::Rule previous = rule;
-        rule.actions = PWR::ContextRuleBridge::makeAssignmentActions(modeToWireString(AssignmentEntry::Snapping),
-                                                                     entry.snappingLayout, entry.tilingAlgorithm,
-                                                                     entry.scrollingTemplateLayout);
+        rule.actions = PWR::ContextRuleBridge::makeAssignmentActions(
+            modeToWireString(target), entry.snappingLayout, entry.tilingAlgorithm, entry.scrollingTemplateLayout);
         carryOverNonAssignmentActions(rule, previous);
-        changed = true;
+        ++flipped;
 
         // Recover the rule's own context for the layoutAssigned signal.
         affected.insert(decodeDims(rule.match));
@@ -102,13 +80,18 @@ int flipAssignmentModes(QList<PWR::Rule>& updated, QSet<QPair<QString, int>>& af
 
 void LayoutRegistry::clearAutotileAssignments()
 {
-    // Flip every Autotile assignment rule to Snapping (preserving both layout
+    // Flip every Autotile assignment rule to Snapping (preserving the layout
     // fields) and drop autotile quick-layout slots.
     QList<PWR::Rule> updated = m_ruleStore->ruleSet().rules();
-    QSet<QPair<QString, int>> affected;
-
-    // Flip to Snapping — preserve both layout fields so re-enabling
-    // autotile can restore the previous algorithm.
+    // `affected` collects the FULL context dims for the debug log; the EMIT
+    // loop below dedupes on (screen, desktop) only. That collapse is
+    // deliberate and safe: the payload resolves under m_currentActivity and
+    // layoutAssigned carries no activity, so two rules differing only in
+    // activity would produce byte-identical signals, each re-running the
+    // daemon's full engine-screen re-derive. (An older shape resolved the
+    // payload under each rule's OWN activity, and there the per-activity
+    // dedupe key was load-bearing — that payload is gone.)
+    QSet<ContextDims> affected;
     const int flipped =
         flipAssignmentModes(updated, affected, AssignmentEntry::Snapping, [](const AssignmentEntry& entry) {
             return entry.mode == AssignmentEntry::Autotile;
@@ -117,7 +100,10 @@ void LayoutRegistry::clearAutotileAssignments()
 
     // Drop autotile quick-layout slots — clearing autotile everywhere
     // includes the per-mode autotile bindings. The Snapping and Scrolling
-    // slots are untouched: each mode owns a separate array.
+    // slots are untouched: each mode owns a separate array. This is a
+    // ONE-WAY loss: restoreAutotileAssignments rebuilds the assignment
+    // rules but has nothing to rebuild these from, and writeQuickLayouts()
+    // persists the wipe immediately.
     auto& autotileSlots = m_quickLayoutSlots[slotIndexFor(AssignmentEntry::Autotile)];
     if (!autotileSlots.isEmpty()) {
         autotileSlots.clear();
@@ -135,8 +121,15 @@ void LayoutRegistry::clearAutotileAssignments()
         // signals — and each one re-runs updateEngineScreens, updateLayoutFilter
         // and diffActiveAssignments in the daemon. `affected` keeps the full
         // dims for the debug log's sake.
+        //
+        // A context rule with no screen dimension decodes to an empty screenId
+        // and is skipped: the per-screen subscribers cannot act on it, and the
+        // LayoutAdaptor would relay a screenLayoutChanged("") onto the bus.
         QSet<QPair<QString, int>> emitted;
         for (const ContextDims& dims : std::as_const(affected)) {
+            if (dims.screenId.isEmpty()) {
+                continue;
+            }
             qCDebug(lcZonesLib) << "clearAutotileAssignments: flipped to Snapping for screen=" << dims.screenId
                                 << "desktop=" << dims.virtualDesktop << "activity=" << dims.activity;
             const auto emitKey = qMakePair(dims.screenId, dims.virtualDesktop);
@@ -192,7 +185,7 @@ int LayoutRegistry::restoreAutotileAssignments()
     // snappingLayout is preserved on the way back, symmetric with the disable,
     // so a second disable returns each context to the same snap layout.
     QList<PWR::Rule> updated = m_ruleStore->ruleSet().rules();
-    QSet<QPair<QString, int>> affected;
+    QSet<ContextDims> affected;
 
     const int restored =
         flipAssignmentModes(updated, affected, AssignmentEntry::Autotile, [](const AssignmentEntry& entry) {
@@ -204,15 +197,24 @@ int LayoutRegistry::restoreAutotileAssignments()
             qCWarning(lcZonesLib)
                 << "restoreAutotileAssignments: rule store refused to persist the restored assignments";
         }
-        // Advisory emits with a null layout pointer, and screenless context
-        // rules skipped — see the sibling loop in clearAutotileAssignments.
-        for (const auto& [sid, desk] : std::as_const(affected)) {
-            if (sid.isEmpty()) {
+        // Same emit shape as clearAutotileAssignments: dedupe on
+        // (screen, desktop), skip screenless context rules, and resolve the
+        // payload under the CURRENT activity so observers receive the layout
+        // the context now resolves to.
+        QSet<QPair<QString, int>> emitted;
+        for (const ContextDims& dims : std::as_const(affected)) {
+            if (dims.screenId.isEmpty()) {
                 continue;
             }
-            qCDebug(lcZonesLib) << "restoreAutotileAssignments: flipped back to Autotile for screen=" << sid
-                                << "desktop=" << desk;
-            Q_EMIT layoutAssigned(sid, desk, nullptr);
+            qCDebug(lcZonesLib) << "restoreAutotileAssignments: flipped back to Autotile for screen=" << dims.screenId
+                                << "desktop=" << dims.virtualDesktop << "activity=" << dims.activity;
+            const auto emitKey = qMakePair(dims.screenId, dims.virtualDesktop);
+            if (emitted.contains(emitKey)) {
+                continue;
+            }
+            emitted.insert(emitKey);
+            emitLayoutAssigned(dims.screenId, dims.virtualDesktop,
+                               assignmentIdForScreen(dims.screenId, dims.virtualDesktop, m_currentActivity));
         }
         qCInfo(lcZonesLib) << "Restored" << restored << "autotile assignments";
     }

@@ -958,6 +958,8 @@ void ScrollEngine::snapAllWindows(const PhosphorEngine::NavigationContext& ctx)
         any = unfloatWindowInternal(state, windowId, screen, /*applyAfter=*/false) || any;
     }
     if (any) {
+        // Params resolved only on this arm — the no-op press stays free,
+        // which is why this verb hand-expands the resolve.
         if (!activeBefore.isEmpty() && state->strip().containsWindow(activeBefore)) {
             state->strip().focusWindow(activeBefore, layoutParamsForScreen(screen));
         }
@@ -1060,113 +1062,6 @@ void ScrollEngine::toggleFocusedFloatAs(const PhosphorEngine::NavigationContext&
     const QString canonical = canonicalizeForLookup(windowId);
     if (!stateForWindow(canonical)) {
         Q_EMIT navigationFeedback(false, failureAction, QStringLiteral("not_managed"), canonical, QString(), screen);
-        return;
-    }
-    toggleWindowFloat(windowId, ctx.screenId);
-}
-
-// ── Scroll-specific vocabulary ──────────────────────────────────────────────
-
-// Body shared by every parameterless column verb: run the strip op, then
-// relayout + activate + notify when it changed something.
-#define P_SCROLL_VERB(screenIdExpr, opExpr, actionStr)                                                                 \
-    P_SCROLL_RESOLVE(screenIdExpr);                                                                                    \
-    if (!state || state->strip().isEmpty()) {                                                                          \
-        Q_EMIT navigationFeedback(false, QStringLiteral(actionStr), QStringLiteral("no_windows"), QString(),           \
-                                  QString(), screen);                                                                  \
-        return;                                                                                                        \
-    }                                                                                                                  \
-    const QString sourceWindow = state->strip().activeWindowId();                                                      \
-    const bool changed = (opExpr);                                                                                     \
-    if (changed) {                                                                                                     \
-        applyLayout(screen, true);                                                                                     \
-        Q_EMIT placementChanged(screen);                                                                               \
-    }                                                                                                                  \
-    Q_EMIT navigationFeedback(changed, QStringLiteral(actionStr), changed ? QString() : QStringLiteral("no_target"),   \
-                              sourceWindow, changed ? state->strip().activeWindowId() : QString(), screen)
-
-// P_SCROLL_VERB with a direction token on SUCCESS instead of the empty
-// reason: the ends verbs know first-vs-last from their own name, and the OSD
-// cannot recover a direction that was never sent (its arrow fell through to
-// the rightward default for a leftward jump). Failure reasons are unchanged.
-#define P_SCROLL_VERB_DIR(screenIdExpr, opExpr, actionStr, dirStr)                                                     \
-    P_SCROLL_RESOLVE(screenIdExpr);                                                                                    \
-    if (!state || state->strip().isEmpty()) {                                                                          \
-        Q_EMIT navigationFeedback(false, QStringLiteral(actionStr), QStringLiteral("no_windows"), QString(),           \
-                                  QString(), screen);                                                                  \
-        return;                                                                                                        \
-    }                                                                                                                  \
-    const QString sourceWindow = state->strip().activeWindowId();                                                      \
-    const bool changed = (opExpr);                                                                                     \
-    if (changed) {                                                                                                     \
-        applyLayout(screen, true);                                                                                     \
-        Q_EMIT placementChanged(screen);                                                                               \
-    }                                                                                                                  \
-    Q_EMIT navigationFeedback(changed, QStringLiteral(actionStr),                                                      \
-                              changed ? QStringLiteral(dirStr) : QStringLiteral("no_target"), sourceWindow,            \
-                              changed ? state->strip().activeWindowId() : QString(), screen)
-
-void ScrollEngine::focusColumnFirst(const QString& screenId)
-{
-    P_SCROLL_VERB_DIR(screenId, state->strip().focusFirstColumn(params), "focus", "left");
-}
-
-void ScrollEngine::focusColumnLast(const QString& screenId)
-{
-    P_SCROLL_VERB_DIR(screenId, state->strip().focusLastColumn(params), "focus", "right");
-}
-
-void ScrollEngine::moveColumnToFirst(const QString& screenId)
-{
-    P_SCROLL_VERB_DIR(screenId, state->strip().moveActiveColumnToFirst(params), "move", "left");
-}
-
-void ScrollEngine::moveColumnToLast(const QString& screenId)
-{
-    P_SCROLL_VERB_DIR(screenId, state->strip().moveActiveColumnToLast(params), "move", "right");
-}
-
-// NOTE on the P_SCROLL_* macros above: they deliberately inject `screen`,
-// `state`, and `params` into the caller's scope and embed an early return.
-// A helper struct + lambda was considered and rejected: every verb would
-// still need the three names plus the bail-out, and the macro keeps 14 of the
-// 17 verb bodies one line each. Three are hand-expanded: toggleColumnTabbed
-// and resetWindowHeights read no layout params, and toggleWindowedFullscreen
-// diverges further because its feedback carries the resulting state token
-// rather than the shared success shape. The names are part of the
-// macro's documented contract, and both macros are #undef'd at the end of this
-// file.
-void ScrollEngine::consumeWindowIntoColumn(const QString& screenId)
-{
-    P_SCROLL_VERB(screenId, state->strip().consumeWindowIntoColumn(params), "consume");
-}
-
-void ScrollEngine::expelWindowFromColumn(const QString& screenId)
-{
-    P_SCROLL_VERB(screenId, state->strip().expelWindowFromColumn(params), "expel");
-}
-
-void ScrollEngine::consumeOrExpelWindow(int delta, const QString& screenId)
-{
-    P_SCROLL_VERB(screenId, state->strip().consumeOrExpel(delta, params), "consume");
-}
-
-void ScrollEngine::centerColumn(const QString& screenId)
-{
-    P_SCROLL_VERB(screenId, state->strip().centerActiveColumn(params), "center");
-}
-
-void ScrollEngine::toggleColumnTabbed(const QString& screenId)
-{
-    // Hand-expanded (not P_SCROLL_VERB): the op never reads layout params,
-    // and the macro's resolve pays a ScreenManager query plus a
-    // context-gap-provider invocation per call — same reasoning as
-    // snapAllWindows.
-    const QString screen = resolveOperationScreen(screenId);
-    ScrollState* state = screen.isEmpty() ? nullptr : stateForKey(currentKeyForScreen(screen), false);
-    if (!state || state->strip().isEmpty()) {
-        Q_EMIT navigationFeedback(false, QStringLiteral("tabbed"), QStringLiteral("no_windows"), QString(), QString(),
-                                  screen);
         return;
     }
     // The RESOLVED screen, not the raw ctx hint: when windowId came from the

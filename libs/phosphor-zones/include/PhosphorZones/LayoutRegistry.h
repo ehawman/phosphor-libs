@@ -870,8 +870,10 @@ public:
 
     /// Flip mode to @c Snapping for every entry currently in @c Autotile
     /// (preserves @c snappingLayout + @c tilingAlgorithm +
-    /// @c scrollingTemplateLayout). Emits @c layoutAssigned per affected
-    /// screen; one save at end.
+    /// @c scrollingTemplateLayout) and CLEAR the autotile quick-layout slots.
+    /// Emits @c layoutAssigned per affected screen; one save at end. The
+    /// quick-slot wipe is intentional and one-way: it is persisted with the
+    /// save and @ref restoreAutotileAssignments cannot bring it back.
     void clearAutotileAssignments();
 
     /// Reverse direction of @ref clearAutotileAssignments FOR THE ASSIGNMENT
@@ -1196,6 +1198,17 @@ private:
     /// identically (see the definition for the full rationale).
     bool hasExplicitSnappingModePin(const QString& screenId, int virtualDesktop, const QString& activity,
                                     const AssignmentEntry& entry) const;
+
+    /// The stored-cascade walk behind both storedAssignmentIdForScreen and
+    /// assignmentIdForScreen. Returns a DISENGAGED optional for a genuine
+    /// cascade miss and an ENGAGED one for a hit — including an engaged
+    /// EMPTY string when the chain settles on an explicit mode-only Snapping
+    /// pin (which has no layout identity to report). The two states must stay
+    /// distinguishable: assignmentIdForScreen appends the level-1 default
+    /// tail, and collapsing "settled empty" into "miss" would make an
+    /// explicit Snapping pin report the default tier's autotile id.
+    std::optional<QString> resolveStoredAssignmentId(const QString& screenId, int virtualDesktop,
+                                                     const QString& activity) const;
 
     /// Find the id of the exact-shape context rule for a (screen, desktop,
     /// activity) tuple, or a null QUuid if none exists.

@@ -895,12 +895,14 @@ bool LayoutRegistry::hasExplicitSnappingModePin(const QString& sid, int virtualD
 QString LayoutRegistry::assignmentIdForScreen(const QString& screenId, int virtualDesktop,
                                               const QString& activity) const
 {
-    // The stored cascade walk lives in storedAssignmentIdForScreen — this
+    // The stored cascade walk lives in resolveStoredAssignmentId — this
     // method is that walk plus the level-1 default tail, and delegating keeps
-    // the two from ever resolving the cascade differently.
-    const QString stored = storedAssignmentIdForScreen(screenId, virtualDesktop, activity);
-    if (!stored.isEmpty()) {
-        return stored;
+    // the two from ever resolving the cascade differently. The optional's
+    // ENGAGED-but-empty state is load-bearing: an explicit mode-only Snapping
+    // pin settles the chain with no layout identity, and treating that as a
+    // miss would synthesize the default tier's autotile id here.
+    if (const auto stored = resolveStoredAssignmentId(screenId, virtualDesktop, activity)) {
+        return *stored;
     }
 
     // No stored entry in the cascade — fall through to the level-1 global
@@ -912,6 +914,12 @@ QString LayoutRegistry::assignmentIdForScreen(const QString& screenId, int virtu
 
 QString LayoutRegistry::storedAssignmentIdForScreen(const QString& screenId, int virtualDesktop,
                                                     const QString& activity) const
+{
+    return resolveStoredAssignmentId(screenId, virtualDesktop, activity).value_or(QString());
+}
+
+std::optional<QString> LayoutRegistry::resolveStoredAssignmentId(const QString& screenId, int virtualDesktop,
+                                                                 const QString& activity) const
 {
     // Shared cascade with layoutForScreen, accepting any entry whose
     // activeLayoutId() is non-empty (incl. Autotile entries), but a miss
@@ -938,10 +946,10 @@ QString LayoutRegistry::storedAssignmentIdForScreen(const QString& screenId, int
         return std::optional<QString>(id);
     };
 
-    if (const auto result = resolveWithScreenFallback(screenId, tryResolve)) {
-        return *result;
-    }
-    return QString();
+    // Disengaged, NOT an empty string: an engaged-empty result means "the
+    // cascade settled on a mode-only Snapping pin", which assignmentIdForScreen
+    // reads as "do not synthesize the default tier".
+    return resolveWithScreenFallback(screenId, tryResolve);
 }
 
 AssignmentEntry LayoutRegistry::assignmentEntryForScreen(const QString& screenId, int virtualDesktop,

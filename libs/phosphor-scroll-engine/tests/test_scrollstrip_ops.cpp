@@ -1509,7 +1509,7 @@ void TestScrollStripOps::scrollViewByClampsTheDeltaNotThePosition()
     QVERIFY(strip.insertWindow(QStringLiteral("c"), wide, ColumnDisplay::Normal, params));
 
     const auto viewX = [&]() {
-        return strip.relayout(params).viewX;
+        return strip.relayout(params).viewOffset;
     };
     // Refusals first: no delta, and a degenerate work area, both leave the
     // anchor alone. Neither is reachable from the engine's tick (it guards

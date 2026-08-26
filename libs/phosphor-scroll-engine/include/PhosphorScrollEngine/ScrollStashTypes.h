@@ -10,6 +10,7 @@
 
 #include <PhosphorProtocol/ScrollAxisEnum.h>
 
+#include <QElapsedTimer>
 #include <QString>
 #include <QVariant>
 #include <QVector>

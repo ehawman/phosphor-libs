@@ -27,7 +27,6 @@
 namespace PhosphorRules {
 class MatchExpression;
 class Rule;
-struct RuleAction;
 } // namespace PhosphorRules
 
 namespace PhosphorZones::RuleHelpers {

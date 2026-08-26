@@ -462,7 +462,15 @@ void WindowTrackingService::recordFreeGeometry(const QString& windowId, const QS
     // frame, and "autotile mode + not floating" cannot tell that apart from a tiled
     // window. The LIVE engine-tiled predicate a few lines below is what gates the
     // actually-tiled case.)
-    if (isWindowSnapped(windowId) && !isWindowFloating(windowId)) {
+    // The float bit here must be the SNAP ENGINE'S OWN, not the mode-routed
+    // isWindowFloating(): the resolver answers via the screen's CURRENT mode,
+    // so on an autotile-mode screen a still-snapped window would read its
+    // float bit from the autotile engine (true when untracked), the AND would
+    // fail, and the zone rect would be written as the float-back — the guard
+    // failing open on exactly the mode-swap path it protects.
+    const PhosphorSnapEngine::SnapState* snapState = snapForWindow(windowId);
+    const bool snapFloating = snapState && snapState->isFloating(windowId);
+    if (isWindowSnapped(windowId) && !snapFloating) {
         qCDebug(lcPlacement) << "recordFreeGeometry: refusing snapped frame for" << windowId
                              << "— float-back stays frozen while it occupies a zone";
         return;
@@ -556,6 +564,12 @@ void WindowTrackingService::recordFloatingClose(const QString& windowId, const Q
     // assignment deliberately preserved across an autotile flip would make
     // the guard refuse the one capture (screen adoption + sibling prune)
     // nothing else performs.
+    // The minimized guard DOES apply: a minimized close's frame is the
+    // hidden rect, not a free position, and that read is never stale.
+    if (m_windowRegistry && m_windowRegistry->minimizedState(windowId).value_or(false)) {
+        qCDebug(lcPlacement) << "recordFloatingClose: refusing minimized frame for" << windowId;
+        return;
+    }
     const QString appId = currentAppIdFor(windowId);
     if (appId.isEmpty()) {
         return;

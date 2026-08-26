@@ -583,6 +583,20 @@ void ScrollEngine::applyLayout(const QString& screenId, bool focusWindowAfter)
             // position rides the strip").
             if (!parkedNow && viewDelta != 0) {
                 obj[QLatin1String("viewDelta")] = viewDelta;
+                // The edge auto-scroll heartbeat owns this batch's view
+                // motion: it commits a fresh delta every ~16 ms, so the
+                // per-tick commits ARE the animation and the effect must
+                // apply them outright. Animating on top retargets the view
+                // leg every tick, which on a stateless (duration) curve
+                // resets its clock and zeroes its velocity each time — the
+                // painted strip stalls behind the committed geometry, then
+                // glides once when the ticks stop, while the drop indicator
+                // and tab strips (computed from committed rects) run ahead.
+                // Same doctrine as the daemon's un-animated indicator pushes
+                // during the scroll.
+                if (viewImmediateApply) {
+                    obj[QLatin1String("viewImmediate")] = true;
+                }
             }
             // A parked column keeps its strip position as a PAINT hint. The
             // commit above stays the park, which is the only rect that cannot

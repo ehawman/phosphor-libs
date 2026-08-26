@@ -594,39 +594,42 @@ bool ScrollStrip::centerVisibleColumns(const ScrollLayoutParams& params)
     return true;
 }
 
-bool ScrollStrip::scrollViewBy(int dx, const ScrollLayoutParams& params)
+bool ScrollStrip::scrollViewBy(int delta, const ScrollLayoutParams& params)
 {
-    if (m_activeColumnIdx < 0 || dx == 0) {
+    if (m_activeColumnIdx < 0 || delta == 0) {
         return false;
     }
     // Degenerate-area guard, same as clampedAnchor's (the rationale lives
     // there). Checked here too because this mutator runs from a timer: a
     // screen dying mid-drag must not walk the persisted anchor.
-    if (params.workArea.width() <= 0) {
+    if (mainExtent(params) <= 0) {
         return false;
     }
-    // viewX = columnStripX(active) - anchor, so moving the view right by dx
-    // means shrinking the anchor by dx. Clamped, unlike the centering
-    // mutators: this one scrolls to a place the user pointed at rather than
-    // to a computed position, so running past either end must simply stop.
+    // viewOffset = columnStripPos(active) - anchor, so moving the view
+    // forward along the strip by delta means shrinking the anchor by delta.
+    // Clamped, unlike the centering mutators: this one scrolls to a place the
+    // user pointed at rather than to a computed position, so running past
+    // either end must simply stop.
     //
     // The clamp is on the DELTA, not on the absolute position, and that
     // distinction is load-bearing. centerActiveColumn and centerVisibleColumns
-    // deliberately store an anchor whose derived viewX is out of range (their
-    // comments say so), and applyLayout skips updateViewForFocus for the whole
-    // drag, so such an anchor survives untouched into the first tick. Running
-    // it through clampedAnchor would snap the view the entire way back into
-    // range in one tick — hundreds of pixels, in the direction OPPOSITE to the
-    // requested scroll on the leading band. Clamping the delta instead lets an
-    // out-of-range view walk back one tick's worth at a time and never snaps.
-    const int workW = params.workArea.width();
-    const int stripX = columnStripX(m_activeColumnIdx, params);
-    const int maxViewX = qMax(0, stripWidthPx(params) - workW);
-    const int viewX = stripX - m_viewAnchor;
-    // qMax/qMin against viewX itself so an already-out-of-range view is never
-    // pushed FURTHER out, but is free to travel back towards the range.
-    const int target = dx > 0 ? qMin(viewX + dx, qMax(viewX, maxViewX)) : qMax(viewX + dx, qMin(viewX, 0));
-    const int anchor = stripX - target;
+    // deliberately store an anchor whose derived viewOffset is out of range
+    // (their comments say so), and applyLayout skips updateViewForFocus for
+    // the whole drag, so such an anchor survives untouched into the first
+    // tick. Running it through clampedAnchor would snap the view the entire
+    // way back into range in one tick — hundreds of pixels, in the direction
+    // OPPOSITE to the requested scroll on the leading band. Clamping the delta
+    // instead lets an out-of-range view walk back one tick's worth at a time
+    // and never snaps.
+    const int viewMain = mainExtent(params);
+    const int activeMainPos = columnStripPos(m_activeColumnIdx, params);
+    const int maxViewOffset = qMax(0, stripExtentPx(params) - viewMain);
+    const int viewOffset = activeMainPos - m_viewAnchor;
+    // qMax/qMin against viewOffset itself so an already-out-of-range view is
+    // never pushed FURTHER out, but is free to travel back towards the range.
+    const int target = delta > 0 ? qMin(viewOffset + delta, qMax(viewOffset, maxViewOffset))
+                                 : qMax(viewOffset + delta, qMin(viewOffset, 0));
+    const int anchor = activeMainPos - target;
     if (anchor == m_viewAnchor) {
         return false;
     }
@@ -642,10 +645,10 @@ bool ScrollStrip::scrollViewBy(int dx, const ScrollLayoutParams& params)
 
 bool ScrollStrip::stripFitsViewport(const ScrollLayoutParams& params) const
 {
-    if (params.workArea.width() <= 0) {
+    if (mainExtent(params) <= 0) {
         return true;
     }
-    return stripWidthPx(params) <= params.workArea.width();
+    return stripExtentPx(params) <= mainExtent(params);
 }
 
 bool ScrollStrip::stripSettledInViewport(const ScrollLayoutParams& params) const

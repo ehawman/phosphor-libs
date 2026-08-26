@@ -7,8 +7,6 @@ find_package(Qt6 REQUIRED COMPONENTS Test Quick)
 
 include(${CMAKE_SOURCE_DIR}/cmake/PhosphorTestIsolation.cmake)
 
-include(${CMAKE_SOURCE_DIR}/cmake/PhosphorTestIsolation.cmake)
-
 function(pa_add_test _name)
     set(_sources ${ARGN})
     add_executable(${_name} ${_sources})

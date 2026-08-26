@@ -72,13 +72,6 @@ QByteArray fieldWarnKey(const char* field, const char* reason)
     return QByteArray(field) + '/' + reason;
 }
 
-/// Key for a field-shaped diagnostic. `reason` separates a type rejection from a
-/// range rejection for the same field, so one does not mask the other.
-QByteArray fieldWarnKey(const char* field, const char* reason)
-{
-    return QByteArray(field) + '/' + reason;
-}
-
 }
 
 Profile Profile::withDefaults() const

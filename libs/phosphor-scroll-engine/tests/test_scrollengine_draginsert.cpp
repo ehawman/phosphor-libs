@@ -116,7 +116,7 @@ private:
     /// Where the view sits, in strip pixels. The auto-scroll's whole job.
     static int viewX(ScrollEngine* engine, const QString& screenId)
     {
-        return stateFor(engine, screenId)->strip().relayout(engineParams()).viewX;
+        return stateFor(engine, screenId)->strip().relayout(engineParams()).viewOffset;
     }
 
     /// The engine's own edge auto-scroll defaults, named rather than spelled
@@ -128,39 +128,42 @@ private:
     /// Comfortably past kDelayMs, for the waits that must see it expire.
     static constexpr int kDelayWaitMs = kDelayMs + 20;
 
-    /// One drag-scroll heartbeat at @p cursorX, carrying @p dtSeconds of
-    /// elapsed time — the daemon's timer in miniature. @p screenId is
-    /// parameterised so a test can drive a tick at a screen the preview does
-    /// not belong to and watch the guard refuse it.
-    static bool tick(ScrollEngine* engine, int cursorX, qreal dtSeconds = 0.016,
+    /// One drag-scroll heartbeat with the cursor at @p cursorMain ALONG THE
+    /// STRIP (x on a horizontal strip, y on a vertical one — the bands sit
+    /// at the strip's two ends, so the axis harness transposes the point),
+    /// carrying @p dtSeconds of elapsed time — the daemon's timer in
+    /// miniature. @p screenId is parameterised so a test can drive a tick at
+    /// a screen the preview does not belong to and watch the guard refuse it.
+    static bool tick(ScrollEngine* engine, int cursorMain, qreal dtSeconds = 0.016,
                      const QString& screenId = QStringLiteral("S1"))
     {
-        return engine->dragAutoScrollTick(screenId, QPoint(cursorX, 300), dtSeconds);
+        return engine->dragAutoScrollTick(screenId, ScrollTestUtils::Ax::point(cursorMain, 300), dtSeconds);
     }
 
-    /// Arm the band at @p cursorX and wait out the configured start delay,
+    /// Arm the band at @p cursorMain and wait out the configured start delay,
     /// leaving the scroll owning the target. Works for EITHER band — the
-    /// direction is whichever one @p cursorX falls in. Returns the view
+    /// direction is whichever one @p cursorMain falls in. Returns the view
     /// position at that point.
-    static int armBand(ScrollEngine* engine, int cursorX)
+    static int armBand(ScrollEngine* engine, int cursorMain)
     {
         // First tick only arms (it is the transition into the band), and
         // every tick inside the delay window declines to move.
-        tick(engine, cursorX);
+        tick(engine, cursorMain);
         QTest::qWait(kDelayWaitMs);
-        tick(engine, cursorX);
+        tick(engine, cursorMain);
         return viewX(engine, QStringLiteral("S1"));
     }
     /// A cursor at the leading band's outer edge, i.e. full ramp speed.
     static int leftBandX()
     {
-        return ScrollTestUtils::defaultScreenRect().left();
+        return ScrollTestUtils::Ax::mainPos(ScrollTestUtils::defaultScreenRect());
     }
-    /// A cursor at the trailing band's outermost contained pixel (QRect::right()
-    /// is one inside the exclusive edge), i.e. also full ramp speed.
+    /// A cursor at the trailing band's outermost contained pixel (the
+    /// inclusive far main edge, one inside the exclusive end), i.e. also full
+    /// ramp speed.
     static int rightBandX()
     {
-        return ScrollTestUtils::defaultScreenRect().right();
+        return ScrollTestUtils::Ax::mainEnd(ScrollTestUtils::defaultScreenRect());
     }
 
     /// The rect of @p windowId among visibleTiles, or a null rect.
@@ -1301,7 +1304,8 @@ void TestScrollEngineDragInsert::edgeAutoScrollKeepsTheTargetAtTheEdge()
     // each boundary crossed the cursor.
     const QRect first = engine->dragInsertIndicatorRect(QStringLiteral("S1"));
     QVERIFY(first.isValid());
-    QCOMPARE(first.left(), wa.left() - first.width() / 2);
+    QCOMPARE(ScrollTestUtils::Ax::mainPos(first),
+             ScrollTestUtils::Ax::mainPos(wa) - ScrollTestUtils::Ax::mainLen(first) / 2);
     bool sawMotion = false;
     for (int i = 0; i < 20; ++i) {
         tick(engine, 2);
@@ -1309,8 +1313,9 @@ void TestScrollEngineDragInsert::edgeAutoScrollKeepsTheTargetAtTheEdge()
         sawMotion = sawMotion || now != last;
         last = now;
         const QRect rect = engine->dragInsertIndicatorRect(QStringLiteral("S1"));
-        QCOMPARE(rect.height(), first.height());
-        QCOMPARE(rect.left(), wa.left() - rect.width() / 2);
+        QCOMPARE(ScrollTestUtils::Ax::crossLen(rect), ScrollTestUtils::Ax::crossLen(first));
+        QCOMPARE(ScrollTestUtils::Ax::mainPos(rect),
+                 ScrollTestUtils::Ax::mainPos(wa) - ScrollTestUtils::Ax::mainLen(rect) / 2);
     }
     QVERIFY(sawMotion);
 
@@ -1322,7 +1327,7 @@ void TestScrollEngineDragInsert::edgeAutoScrollStampsItsBatchesImmediate()
     // A batch the auto-scroll heartbeat produces is user-driven continuous
     // motion: the effect must apply its view delta outright rather than
     // animate it (a leg retargeted every 16 ms never progresses on a
-    // stateless curve). The engine says so per entry, beside viewDeltaX, and
+    // stateless curve). The engine says so per entry, beside viewDelta, and
     // ONLY while the scroll owns the target — an ordinary verb's batch after
     // the drag must not carry the flag, or every discrete scroll loses its
     // animation.
@@ -1342,7 +1347,7 @@ void TestScrollEngineDragInsert::edgeAutoScrollStampsItsBatchesImmediate()
     const QJsonArray scrolled = QJsonDocument::fromJson(tiled.last().at(0).toString().toUtf8()).array();
     for (const QJsonValue& v : scrolled) {
         const QJsonObject o = v.toObject();
-        if (!o.contains(QLatin1String("viewDeltaX"))) {
+        if (!o.contains(QLatin1String("viewDelta"))) {
             QVERIFY2(!o.contains(QLatin1String("viewImmediate")),
                      "viewImmediate is meaningless without a view delta to apply");
             continue;
@@ -1421,7 +1426,7 @@ void TestScrollEngineDragInsert::edgeAutoScrollAccumulatesSubPixelSpeed()
     // asks for well under a pixel. The view anchor is integer pixels, so
     // without the carried remainder the shallow end of the band would be
     // dead however long the user held there.
-    const int shallow = ScrollTestUtils::defaultScreenRect().left() + kTriggerWidth - 1;
+    const int shallow = ScrollTestUtils::Ax::mainPos(ScrollTestUtils::defaultScreenRect()) + kTriggerWidth - 1;
     const int start = armBand(engine, shallow);
     int moved = 0;
     for (int i = 0; i < 12 && moved == 0; ++i) {
@@ -1471,7 +1476,9 @@ void TestScrollEngineDragInsert::edgeAutoScrollDisarmsOutsideTheBand()
     // back to the cursor, and that needs redrawing — so what is pinned here
     // is the ownership release and the view standing still, not the boolean.
     const int settled = viewX(engine, QStringLiteral("S1"));
-    tick(engine, ScrollTestUtils::defaultScreenRect().center().x());
+    tick(engine,
+         ScrollTestUtils::Ax::mainPos(ScrollTestUtils::defaultScreenRect())
+             + ScrollTestUtils::Ax::mainLen(ScrollTestUtils::defaultScreenRect()) / 2);
     QVERIFY(!engine->dragAutoScrollActive());
     QCOMPARE(viewX(engine, QStringLiteral("S1")), settled);
 
@@ -1509,7 +1516,8 @@ void TestScrollEngineDragInsert::edgeAutoScrollRepairsTheTargetOnLeavingTheBand(
     // as both the painted indicator and the thing a release commits — a drop
     // at the far end of the strip instead of under the cursor. The tick
     // returns true precisely because the indicator has to be repainted.
-    const int middle = ScrollTestUtils::defaultScreenRect().center().x();
+    const int middle = ScrollTestUtils::Ax::mainPos(ScrollTestUtils::defaultScreenRect())
+        + ScrollTestUtils::Ax::mainLen(ScrollTestUtils::defaultScreenRect()) / 2;
     QVERIFY(tick(engine, middle));
     QVERIFY(!engine->dragAutoScrollActive());
     const QRect repaired = engine->dragInsertIndicatorRect(QStringLiteral("S1"));
@@ -1518,7 +1526,8 @@ void TestScrollEngineDragInsert::edgeAutoScrollRepairsTheTargetOnLeavingTheBand(
     // And the stored target is the one an ordinary hit-test answers at that
     // point, not merely some other valid target. dragInsertIndicatorRect
     // reads the STORED target, so this needs the hit-test run separately.
-    const auto expected = engine->computeDragInsertTargetAtPoint(QStringLiteral("S1"), QPoint(middle, 300));
+    const auto expected =
+        engine->computeDragInsertTargetAtPoint(QStringLiteral("S1"), ScrollTestUtils::Ax::point(middle, 300));
     QVERIFY(expected.isValid());
     engine->updateDragInsertPreview(expected);
     QCOMPARE(engine->dragInsertIndicatorRect(QStringLiteral("S1")), repaired);
@@ -1565,8 +1574,8 @@ void TestScrollEngineDragInsert::edgeAutoScrollRightBandMirrorsTheLeft()
     // Mirror of the leading band's half-in clamp, at the other edge. Against
     // the EXCLUSIVE right edge (left + width), not QRect::right(), which is
     // the last contained pixel and would be one short.
-    const int waRightEdge = wa.left() + wa.width();
-    QCOMPARE(first.left(), waRightEdge - first.width() / 2);
+    const int waTrailEdge = ScrollTestUtils::Ax::mainPos(wa) + ScrollTestUtils::Ax::mainLen(wa);
+    QCOMPARE(ScrollTestUtils::Ax::mainPos(first), waTrailEdge - ScrollTestUtils::Ax::mainLen(first) / 2);
     bool sawMotion = false;
     for (int i = 0; i < 20; ++i) {
         tick(engine, rightBandX());
@@ -1576,8 +1585,8 @@ void TestScrollEngineDragInsert::edgeAutoScrollRightBandMirrorsTheLeft()
         QVERIFY(now >= last);
         last = now;
         const QRect rect = engine->dragInsertIndicatorRect(QStringLiteral("S1"));
-        QCOMPARE(rect.height(), first.height());
-        QCOMPARE(rect.left(), waRightEdge - rect.width() / 2);
+        QCOMPARE(ScrollTestUtils::Ax::crossLen(rect), ScrollTestUtils::Ax::crossLen(first));
+        QCOMPARE(ScrollTestUtils::Ax::mainPos(rect), waTrailEdge - ScrollTestUtils::Ax::mainLen(rect) / 2);
     }
     QVERIFY(sawMotion);
 

@@ -191,10 +191,11 @@ QString DragPolicy::validationError() const
 {
     // The only strong invariant: an EngineOwnedScreen bypass must carry the
     // owning engine's screen id, because the effect uses it to scope retroactive
-    // bypass state and the post-drag float target. Other bypass reasons
-    // (SnappingDisabled, ContextDisabled) may be emitted with an empty
-    // screenId when beginDrag was called with an empty startScreenId —
-    // the producer code in drag_protocol.cpp deliberately tolerates that.
+    // bypass state and the post-drag float target. Every other bypass reason
+    // (SnappingDisabled, ContextDisabled, LayoutSuppressed) may be emitted
+    // with an empty screenId when beginDrag was called with an empty
+    // startScreenId — the producer code in drag_protocol.cpp deliberately
+    // tolerates that.
     if (bypassReason == DragBypassReason::EngineOwnedScreen && screenId.isEmpty()) {
         return QStringLiteral("DragPolicy: EngineOwnedScreen bypass requires non-empty screenId");
     }
