@@ -372,8 +372,8 @@ public:
     /// Prune every TilingState of @p removedDesktop, releasing its windows. remapDesktops moves the rest through
     /// a change of KWin's desktop list, the renumber's one removal included (src/autotileengine/desktopremap.cpp).
     void pruneStatesForDesktop(int removedDesktop) override;
-    void renumberDesktopsAfterRemoval(int removedDesktop) override;
-    void remapDesktops(const PhosphorEngine::DesktopRemap& remap) override;
+    void reapDesktopState(int desktop) override;
+    void renumberDesktopState(const QHash<int, int>& oldToNew) override;
 
     /**
      * @brief Prune PhosphorTiles::TilingState entries for activities not in the given set

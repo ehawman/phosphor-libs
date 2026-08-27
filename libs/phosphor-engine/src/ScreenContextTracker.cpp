@@ -169,69 +169,27 @@ void ScreenContextTracker::pruneDesktop(int removedDesktop)
     }
 }
 
-void ScreenContextTracker::renumberDesktopsAfterRemoval(int removedDesktop)
+void ScreenContextTracker::renumberDesktops(const QHash<int, int>& oldToNew)
 {
-    // Plain in-place decrement: both maps hold a desktop number per screen,
-    // not a desktop-keyed bucket, so there is no collision to order around
-    // (unlike the engines' state stores, which must walk ascending).
-    // pruneDesktop has already dropped anything that named removedDesktop, so
-    // no value here can equal it.
-    const auto shift = [removedDesktop](QHash<QString, int>& map) {
-        for (auto it = map.begin(); it != map.end(); ++it) {
-            if (it.value() > removedDesktop) {
-                --it.value();
-            }
-        }
-    };
-    shift(m_screenDesktopOverride);
-    shift(m_screenCurrentDesktop);
-    // The global desktop is the startup seed every unpinned screen falls back
-    // to, so it follows the desktop it named rather than the number (F799).
-    if (m_currentDesktop > removedDesktop) {
-        --m_currentDesktop;
-    }
-}
-
-void ScreenContextTracker::remapDesktops(const DesktopRemap& remap)
-{
-    if (remap.isIdentity()) {
+    // Identity-based semantics, unlike pruneDesktop's count-based ones: the
+    // dynamic-workspaces reconciler computes the mapping from the KWin id-list
+    // delta, so a value here IS the same desktop under a new number. Absent
+    // values are untouched (their desktop did not shift). Runs in lockstep
+    // with the engines' state-map renumber so pins keep naming the desktop
+    // whose state they protect.
+    if (oldToNew.isEmpty()) {
         return;
     }
-    // In place: each map holds one desktop per screen, so no write can land
-    // on an entry not yet visited.
-    for (auto it = m_screenDesktopOverride.begin(); it != m_screenDesktopOverride.end();) {
-        const int pinned = remap.map(it.value());
-        if (pinned < 1) {
-            it = m_screenDesktopOverride.erase(it);
-        } else {
-            it.value() = pinned;
-            ++it;
-        }
+    const auto remap = [&oldToNew](int desktop) {
+        return oldToNew.value(desktop, desktop);
+    };
+    m_currentDesktop = remap(m_currentDesktop);
+    for (auto it = m_screenDesktopOverride.begin(); it != m_screenDesktopOverride.end(); ++it) {
+        it.value() = remap(it.value());
     }
-    for (auto it = m_screenCurrentDesktop.begin(); it != m_screenCurrentDesktop.end();) {
-        const int shown = remap.successor(it.value());
-        if (shown < 1) {
-            it = m_screenCurrentDesktop.erase(it);
-        } else {
-            it.value() = shown;
-            ++it;
-        }
+    for (auto it = m_screenCurrentDesktop.begin(); it != m_screenCurrentDesktop.end(); ++it) {
+        it.value() = remap(it.value());
     }
-    if (const int global = remap.successor(m_currentDesktop); global >= 1) {
-        m_currentDesktop = global;
-    }
-}
-
-int ScreenContextTracker::highestDesktop() const
-{
-    int highest = m_currentDesktop;
-    for (const int desktop : m_screenDesktopOverride) {
-        highest = std::max(highest, desktop);
-    }
-    for (const int desktop : m_screenCurrentDesktop) {
-        highest = std::max(highest, desktop);
-    }
-    return highest;
 }
 
 } // namespace PhosphorEngine

@@ -851,6 +851,8 @@ public:
     void renumberDesktopsAfterRemoval(int removedDesktop) override;
     void remapDesktops(const PhosphorEngine::DesktopRemap& remap) override; // engine_desktopremap.cpp
     void pruneStatesForActivities(const QStringList& validActivities) override;
+    void reapDesktopState(int desktop) override;
+    void renumberDesktopState(const QHash<int, int>& oldToNew) override;
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
     /// The base release, plus the stashed columns the window holds on any other screen (engine_stashleave.cpp).
     void releaseWindowOffScreen(const QString& windowId, const QString& keepScreenId) override;

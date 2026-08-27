@@ -7,7 +7,7 @@
 #include <PhosphorEngine/IPlacementEngine.h>
 #include "phosphorengine_export.h"
 
-#include <QList>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QRect>

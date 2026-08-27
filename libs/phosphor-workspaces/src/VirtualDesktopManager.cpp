@@ -89,7 +89,34 @@ void VirtualDesktopManager::initKWinDBus()
         m_kwinVDInterface->setTimeout(1000);
 
         refreshFromKWin();
-        subscribeToKWin();
+
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
+                                              QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
+                                              QStringLiteral("currentChanged"), this,
+                                              SLOT(onKWinCurrentChanged(QString)));
+
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
+                                              QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
+                                              QStringLiteral("countChanged"), this,
+                                              SLOT(onNumberOfDesktopsChanged(int)));
+
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
+                                              QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
+                                              QStringLiteral("desktopCreated"), this,
+                                              SLOT(onKWinDesktopCreated(QString)));
+
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
+                                              QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
+                                              QStringLiteral("desktopRemoved"), this,
+                                              SLOT(onKWinDesktopRemoved(QString)));
+
+        // A live grid reshape (e.g. 1×4 → 2×2) changes `rows` WITHOUT changing
+        // the desktop count, so it fires neither countChanged nor created/removed
+        // — without this the cached row count goes stale and cross-desktop
+        // directional navigation computes neighbours against the wrong grid shape.
+        QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
+                                              QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
+                                              QStringLiteral("rowsChanged"), this, SLOT(onKWinDesktopRowsChanged()));
     } else {
         delete m_kwinVDInterface;
         m_kwinVDInterface = nullptr;
@@ -98,13 +125,9 @@ void VirtualDesktopManager::initKWinDBus()
 
 void VirtualDesktopManager::subscribeToKWin()
 {
-    // Guarded so a stop()/start() cycle re-subscribes exactly once; a
-    // doubled subscription would handle every KWin signal twice while
-    // stop() removed only one hook per pair.
-    if (m_kwinSubscribed || !m_kwinVDInterface) {
-        return;
-    }
-    m_kwinSubscribed = true;
+    const QStringList previousIds = m_desktopIds;
+    m_desktopNames.clear();
+    m_desktopIds.clear();
 
     QDBusConnection::sessionBus().connect(QStringLiteral("org.kde.KWin"), QStringLiteral("/VirtualDesktopManager"),
                                           QStringLiteral("org.kde.KWin.VirtualDesktopManager"),
@@ -331,6 +354,10 @@ void VirtualDesktopManager::applyDesktopListArg(const QDBusArgument& arg, const 
         clampScreenDesktopsToCount();
         Q_EMIT desktopCountChanged(m_desktopCount);
     }
+
+    if (m_desktopIds != previousIds) {
+        Q_EMIT desktopListChanged(m_desktopIds);
+    }
 }
 
 void VirtualDesktopManager::refreshFromKWin()
@@ -441,21 +468,19 @@ void VirtualDesktopManager::onKWinCurrentChanged(const QString& desktopId)
     Q_EMIT currentDesktopChanged(m_currentDesktop);
 }
 
-void VirtualDesktopManager::onKWinDesktopCreated()
+void VirtualDesktopManager::onKWinDesktopCreated(const QString& desktopId)
 {
-    // No count emit here: this signal carries no count, and KWin's countChanged
-    // right after it commits the grown one (onNumberOfDesktopsChanged).
-    // applyDesktopListReply commits the rest of the snapshot.
-    announceDesktopListChange();
+    Q_EMIT kwinDesktopCreated(desktopId);
+    refreshFromKWin();
+    Q_EMIT desktopCountChanged(m_desktopCount);
 }
 
-void VirtualDesktopManager::onKWinDesktopRemoved()
+void VirtualDesktopManager::onKWinDesktopRemoved(const QString& desktopId)
 {
-    // Neither the clamp nor the emit belongs here: refreshFromKWin is
-    // asynchronous once started, so both would run against the OLD count
-    // and the clamp would be a no-op. applyDesktopListReply does both when
-    // it commits the new snapshot.
-    announceDesktopListChange();
+    Q_EMIT kwinDesktopRemoved(desktopId);
+    refreshFromKWin();
+    clampScreenDesktopsToCount();
+    Q_EMIT desktopCountChanged(m_desktopCount);
 }
 
 void VirtualDesktopManager::onKWinDesktopRowsChanged()
@@ -664,7 +689,49 @@ void VirtualDesktopManager::setCurrentDesktop(int desktop)
     }
 }
 
-void VirtualDesktopManager::setCurrentDesktopById(const QString& desktopId)
+void VirtualDesktopManager::createDesktop(uint position, const QString& name)
+{
+    if (!m_useKWinDBus || !m_kwinVDInterface) {
+        return;
+    }
+    m_kwinVDInterface->asyncCall(QStringLiteral("createDesktop"), position, name);
+}
+
+void VirtualDesktopManager::removeDesktop(const QString& desktopId)
+{
+    if (!m_useKWinDBus || !m_kwinVDInterface || desktopId.isEmpty()) {
+        return;
+    }
+    m_kwinVDInterface->asyncCall(QStringLiteral("removeDesktop"), desktopId);
+}
+
+void VirtualDesktopManager::setDesktopName(const QString& desktopId, const QString& name)
+{
+    if (!m_useKWinDBus || !m_kwinVDInterface || desktopId.isEmpty()) {
+        return;
+    }
+    m_kwinVDInterface->asyncCall(QStringLiteral("setDesktopName"), desktopId, name);
+}
+
+QStringList VirtualDesktopManager::desktopIds() const
+{
+    return m_desktopIds;
+}
+
+QString VirtualDesktopManager::desktopIdAt(int desktop) const
+{
+    if (desktop < 1 || desktop > m_desktopIds.size()) {
+        return QString();
+    }
+    return m_desktopIds.at(desktop - 1);
+}
+
+int VirtualDesktopManager::desktopIndexOf(const QString& desktopId) const
+{
+    return m_desktopIds.indexOf(desktopId) + 1;
+}
+
+void VirtualDesktopManager::onNumberOfDesktopsChanged(int count)
 {
     if (desktopId.isEmpty() || !m_useKWinDBus || !m_kwinVDInterface) {
         return;

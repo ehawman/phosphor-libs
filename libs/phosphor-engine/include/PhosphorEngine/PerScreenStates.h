@@ -21,9 +21,32 @@
 
 namespace PhosphorEngine {
 
-/// Exported because this is a header-only template used from every engine
-/// library, so the category has to resolve outside phosphor-engine.
-Q_DECLARE_EXPORTED_LOGGING_CATEGORY(lcPerScreenStates, PHOSPHORENGINE_EXPORT)
+/// Rewrite the desktop dimension of a PlacementStateKey-keyed hash per
+/// `oldToNew` (absent = unchanged). Companion to PerScreenStates::
+/// renumberDesktops for the engines' auxiliary per-context maps (stash,
+/// overrides, burst flags). Take-then-reinsert so shifted keys never collide.
+template<typename ValueT>
+void renumberDesktopKeyedHash(QHash<PlacementStateKey, ValueT>& hash, const QHash<int, int>& oldToNew)
+{
+    if (oldToNew.isEmpty()) {
+        return;
+    }
+    QList<std::pair<PlacementStateKey, ValueT>> moved;
+    for (auto it = hash.begin(); it != hash.end();) {
+        const auto mapped = oldToNew.constFind(it.key().desktop);
+        if (mapped != oldToNew.constEnd()) {
+            PlacementStateKey newKey = it.key();
+            newKey.desktop = mapped.value();
+            moved.append({newKey, std::move(it.value())});
+            it = hash.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& [key, value] : moved) {
+        hash.insert(key, std::move(value));
+    }
+}
 
 /// The two cooperating maps a per-monitor placement engine keeps: a forward map
 /// from PlacementStateKey to the owning per-screen state object (Qt-parent-owned
@@ -326,10 +349,57 @@ public:
         }
     }
 
-    /// Drop MEMBERSHIPS matching `pred` (e.g. a vanished desktop/activity).
-    /// Per membership, not per window: a window present on several desktops
-    /// loses only the ones that went away, and drops out of tracking entirely
-    /// when the last of them does.
+    /// Reap all state for a destroyed virtual desktop: forward map (with the
+    /// engine's teardown callback) and reverse map together. The dynamic-
+    /// workspaces pass calls this for each removed desktop BEFORE renumbering
+    /// the survivors.
+    void reapDesktop(int desktop, const std::function<void(const PlacementStateKey&, StateT*)>& onRemove)
+    {
+        removeStatesIf(
+            [desktop](const PlacementStateKey& key, StateT*) {
+                return key.desktop == desktop;
+            },
+            onRemove);
+        removeWindowsIf([desktop](const QString&, const PlacementStateKey& key) {
+            return key.desktop == desktop;
+        });
+    }
+
+    /// Rewrite the desktop dimension of every key per `oldToNew` (1-based ints;
+    /// keys whose desktop is absent from the mapping are untouched). Both maps
+    /// move atomically: forward entries are taken out first so a shifted key
+    /// can never collide with a not-yet-shifted one. `skip` exempts sentinel
+    /// keys (the snap engine's empty-screenId globals) from the rewrite.
+    void renumberDesktops(const QHash<int, int>& oldToNew,
+                          const std::function<bool(const PlacementStateKey&)>& skip = nullptr)
+    {
+        if (oldToNew.isEmpty()) {
+            return;
+        }
+        QList<std::pair<PlacementStateKey, StateT*>> moved;
+        for (auto it = m_states.begin(); it != m_states.end();) {
+            const auto mapped = oldToNew.constFind(it.key().desktop);
+            if (mapped != oldToNew.constEnd() && !(skip && skip(it.key()))) {
+                PlacementStateKey newKey = it.key();
+                newKey.desktop = mapped.value();
+                moved.append({newKey, it.value()});
+                it = m_states.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto& [key, state] : moved) {
+            m_states.insert(key, state);
+        }
+        for (auto it = m_windowToKey.begin(); it != m_windowToKey.end(); ++it) {
+            const auto mapped = oldToNew.constFind(it.value().desktop);
+            if (mapped != oldToNew.constEnd() && !(skip && skip(it.value()))) {
+                it.value().desktop = mapped.value();
+            }
+        }
+    }
+
+    /// Drop reverse-map entries matching `pred` (e.g. a vanished desktop/activity).
     void removeWindowsIf(const std::function<bool(const QString&, const PlacementStateKey&)>& pred)
     {
         if (!pred) {

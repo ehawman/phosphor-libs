@@ -624,6 +624,8 @@ public:
     void renumberDesktopsAfterRemoval(int removedDesktop) override;
     void remapDesktops(const PhosphorEngine::DesktopRemap& remap) override;
     void pruneStatesForActivities(const QStringList& validActivities) override;
+    void reapDesktopState(int desktop) override;
+    void renumberDesktopState(const QHash<int, int>& oldToNew) override;
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
 
     // Float facade over the per-screen stores (the daemon's float resolver/writer/lister route here).
