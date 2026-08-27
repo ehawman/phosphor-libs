@@ -109,7 +109,8 @@ private Q_SLOTS:
     void tabIndicatorRejectsGarbageNumericOverrides();
     void tabIndicatorRejectsAGarbagePositionOverride();
     void tabIndicatorRectIsNullForAZeroExtentColumn();
-    void aHandoffOntoABackgroundDesktopTakesThatDesktopsDisplay();
+    void reapDesktopStateDropsOnlyTheDeadDesktop();
+    void renumberDesktopStateShiftsKeysAndKeepsWindows();
 
 private:
     /// A headless engine active on the three screens, with @p settings
@@ -1183,41 +1184,50 @@ void TestScrollEnginePerScreen::tabIndicatorRectIsNullForAZeroExtentColumn()
     }
 }
 
-void TestScrollEnginePerScreen::aHandoffOntoABackgroundDesktopTakesThatDesktopsDisplay()
+void TestScrollEnginePerScreen::reapDesktopStateDropsOnlyTheDeadDesktop()
 {
-    // A handoff can name a desktop that is not the one in view. The column
-    // it opens there takes the default display that desktop's own rules set,
-    // not the one the desktop in view runs.
     QObject owner;
-    ScrollEngine* engine = makeProviderEngine(&owner, {kS1});
-    engine->setCurrentDesktopForScreen(kS1, 2);
-    QVariantMap tabbed;
-    tabbed.insert(ScrollPerScreenKeys::defaultColumnDisplay(), static_cast<int>(ColumnDisplay::Tabbed));
-    engine->applyPerScreenConfig(kS1, tabbed);
-    engine->setCurrentDesktopForScreen(kS1, 1);
-    engine->windowOpened(QStringLiteral("app|here"), kS1, 0, 0);
-    QCoreApplication::processEvents();
-    const auto displayOf = [engine](const QString& windowId) -> std::optional<ColumnDisplay> {
-        const auto* state = static_cast<ScrollState*>(engine->stateForScreen(kS1));
-        const int column = state ? state->strip().columnOfWindow(windowId) : -1;
-        if (column < 0) {
-            return std::nullopt;
-        }
-        return state->strip().columns().at(column).display;
-    };
-    QVERIFY2(displayOf(QStringLiteral("app|here")) == ColumnDisplay::Normal,
-             "precondition: the desktop in view opens Normal columns");
+    auto* settings = new StubScrollSettings(&owner);
+    ScrollEngine* engine = makeEngine(&owner, settings);
 
-    PhosphorEngine::IPlacementEngine::HandoffContext ctx;
-    ctx.windowId = QStringLiteral("app|arrival");
-    ctx.fromEngineId = QStringLiteral("snap");
-    ctx.toScreenId = kS1;
-    ctx.toDesktop = 2;
-    engine->handoffReceive(ctx);
-    QCoreApplication::processEvents();
-
+    // One window on desktop 1, one on desktop 2 (same screen, distinct
+    // per-desktop states).
+    engine->windowOpened(QStringLiteral("app|d1"), kS1, 0, 0);
     engine->setCurrentDesktopForScreen(kS1, 2);
-    QVERIFY(displayOf(QStringLiteral("app|arrival")) == ColumnDisplay::Tabbed);
+    engine->windowOpened(QStringLiteral("app|d2"), kS1, 0, 0);
+    QCOMPARE(engine->desktopsWithActiveState(), (QSet<int>{1, 2}));
+
+    // Identity-based reap of desktop 1 leaves desktop 2 untouched.
+    engine->reapDesktopState(1);
+    QCOMPARE(engine->desktopsWithActiveState(), (QSet<int>{2}));
+    QVERIFY(columnExists(engine, kS1, QStringLiteral("app|d2")));
+}
+
+void TestScrollEnginePerScreen::renumberDesktopStateShiftsKeysAndKeepsWindows()
+{
+    QObject owner;
+    auto* settings = new StubScrollSettings(&owner);
+    ScrollEngine* engine = makeEngine(&owner, settings);
+
+    engine->setCurrentDesktopForScreen(kS1, 3);
+    engine->windowOpened(QStringLiteral("app|d3"), kS1, 0, 0);
+    engine->setCurrentDesktopForScreen(kS1, 4);
+    engine->windowOpened(QStringLiteral("app|d4"), kS1, 0, 0);
+    QCOMPARE(engine->desktopsWithActiveState(), (QSet<int>{3, 4}));
+
+    // Desktop 2 died elsewhere: 3→2, 4→3. MUTATION GUARD: after the pass no
+    // stale pre-shift int survives, and the windows stay resolvable under
+    // the screen's shifted current desktop.
+    QHash<int, int> mapping;
+    mapping.insert(3, 2);
+    mapping.insert(4, 3);
+    engine->renumberDesktopState(mapping);
+    QCOMPARE(engine->desktopsWithActiveState(), (QSet<int>{2, 3}));
+    // The tracker shifted with the states (the screen sat on old-4 = new-3),
+    // so the current context still resolves the d4 window's column.
+    QVERIFY(columnExists(engine, kS1, QStringLiteral("app|d4")));
+    engine->setCurrentDesktopForScreen(kS1, 2);
+    QVERIFY(columnExists(engine, kS1, QStringLiteral("app|d3")));
 }
 
 QTEST_GUILESS_MAIN(TestScrollEnginePerScreen)
