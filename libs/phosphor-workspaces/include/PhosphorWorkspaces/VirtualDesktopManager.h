@@ -134,10 +134,12 @@ public:
 
 Q_SIGNALS:
     void currentDesktopChanged(int desktop);
-    /// A GROWING count goes out as KWin reports it, ahead of the snapshot that
-    /// carries the new desktop (F1022), so desktopIds() and desktopNames() still
-    /// hold the old list here. desktopsChanged follows once that snapshot
-    /// commits, and is the signal a consumer of the names listens to (F1101).
+    /// The desktop count changed — and, once per failed episode, a re-announce
+    /// of the UNCHANGED count when a desktop-list refresh exhausts its retries,
+    /// so consumers re-diff instead of sitting on state the lost refresh was
+    /// meant to correct. Handlers that do more than re-diff (the daemon also
+    /// cancels drag-insert previews here) run on that re-announce too; see
+    /// applyDesktopListReply for why that is accepted.
     void desktopCountChanged(int count);
     /// The desktop LIST changed — a desktop was added, removed, reordered,
     /// or renamed. Distinct from desktopCountChanged, which a rename does
