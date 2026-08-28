@@ -592,25 +592,13 @@ public:
 
     void setCurrentDesktop(int desktop) override;
     void setCurrentDesktopForScreen(const QString& screenId, int desktop) override;
-    /// A window on several desktops holds its own zone on each. The pass grants
-    /// and releases memberships, carries a moved window's state and re-states the
-    /// context entered (membership.cpp).
-    PhosphorEngine::MembershipReconcileResult
-    reconcileDesktopMemberships(const QString& screenId, const PhosphorEngine::DesktopSpanQuery& spanOf) override;
-    PhosphorEngine::MembershipReconcileResult
-    reconcileWindowMemberships(const QString& windowId, const PhosphorEngine::DesktopSpanQuery& spanOf) override;
-    /// Point the container's primary resolution at currentKeyForScreen.
-    void installContextResolver();
-    /// Float @p windowId in its primary store. A window present on several desktops that holds no screen in that
-    /// store (adopted into the desktop in view, never snapped there) has its screen and desktop residence recorded
-    /// with the float (setFloatingOnScreen), so the capture and the cross-desktop focus walk can place it; every
-    /// other float is the bare bit, as before.
-    void setFloatingWithResidence(const QString& windowId, const QString& screenId);
-    /// Re-seed a restored record's other desktops' zones into their stores under
-    /// @p activity, which every caller passes as the live one (currentActivity()),
-    /// never the record's: the restore's commit lands there.
-    void seedPersistedDesktopZones(const QString& windowId, const PhosphorEngine::EngineSlot& slot,
-                                   const QString& screenId, int restoreDesktop, const QString& activity);
+    /// Forwarded to the shared context tracker like its setter twin above.
+    /// Both siblings override it; without this one, a screen leaving
+    /// per-output desktops would keep a stale entry HERE only, so snap's
+    /// currentKeyForScreen kept resolving the old desktop while the other two
+    /// engines followed the global one — a per-engine divergence in the key
+    /// that owns every window's placement.
+    void clearCurrentDesktopForScreen(const QString& screenId) override;
     void setCurrentActivity(const QString& activity) override;
 
     // Reclaim per-(screen,desktop,activity) stores whose context no longer exists,
@@ -1033,13 +1021,14 @@ Q_SIGNALS:
 private:
     PhosphorEngine::ISnapSettings* snapSettings() const;
 
-    /// The snap arm of PlacementEngineBase::restoreFreeSizeWhereItStands (#1106); @p desktop is the restore desktop.
-    void restoreFreeSizeForUnplaced(const QString& windowId, const QString& screenId, int desktop,
-                                    PhosphorEngine::RestoreReason reason, bool placedBefore);
-    /// The sizes a snapped window on @p screenId can have in @p desktop's context.
-    QList<QSize> managedSizesOnScreen(const QString& screenId, int desktop) const;
-    /// The RouteToDesktop target of the rule matching an opening window (0 = none); the float terminals pin to it.
-    int routedOpenDesktop(const QString& windowId, const QString& screenId) const;
+    /// Announce the placement of every window held by the stores @p matches
+    /// selects, BEFORE the caller destroys them: zone assignments through the
+    /// tracking service's unassign, float bits by windowFloatingChanged(false).
+    /// For the prunes whose windows are still ALIVE (a destroyed desktop, an
+    /// unplugged output) — a silent drop there strands every consumer on a
+    /// placement that no longer exists. MUST run before the state removal:
+    /// unassignWindow resolves the owning store through the reverse map.
+    void releaseWindowsForDyingStates(const std::function<bool(const PhosphorEngine::PlacementStateKey&)>& matches);
 
     /// Canonicalize a raw windowId to its stable first-seen composite via the
     /// shared registry (passthrough when no registry is attached). The reverse map

@@ -34,19 +34,24 @@ find_package(Qt6 ${PHOSPHORWORKSPACES_QT_MIN} REQUIRED COMPONENTS Core DBus)
 
 set(CMAKE_AUTOMOC ON)
 
-# Sibling Phosphor libraries this one links. Each lookup is GUARDED rather than
-# unconditional: in-tree the parent add_subdirectory()s the sibling before this
-# directory, so its ALIAS target already exists and the find_package is skipped.
-# A STANDALONE configure (the project() guard above says this directory supports
-# one) has no such target, and without these it failed at target_link_libraries
-# with "links to X::X but the target was not found".
+# ═══════════════════════════════════════════════════════════════════════════════
+# Dependencies
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Found via add_subdirectory in the in-tree build; the guarded find_package
+# arms are what make a standalone configure of this directory work.
 
-# the shared placement policy every engine builds on
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core DBus)
+
+# PhosphorEngine supplies IVirtualDesktopManager, which VirtualDesktopManager
+# implements and its public header includes. PUBLIC — the type is part of this
+# library's own API surface.
 if(NOT TARGET PhosphorEngine::PhosphorEngine)
     find_package(PhosphorEngine CONFIG REQUIRED)
 endif()
 
-# the window-identity types the placement API keys on
+# PhosphorIdentity supplies VirtualScreenId, used to resolve a virtual screen
+# id back to its parent output. PRIVATE — the include lives in the .cpp.
 if(NOT TARGET PhosphorIdentity::PhosphorIdentity)
     find_package(PhosphorIdentity CONFIG REQUIRED)
 endif()
