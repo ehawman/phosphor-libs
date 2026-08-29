@@ -610,15 +610,20 @@ bool ScrollStrip::resetToDefaults(const std::optional<ColumnWidth>& defaultWidth
         // forced-Auto pass used to collapse them as a side effect, which is
         // the collapse this arm exists not to perform.
     }
-    // Nothing is maximized once every column is at the default — unless the
-    // default itself renders at full width, in which case every column still
-    // measures maximized and toggleMaximizeColumnAt's no-slot arm is what
-    // gives the user a way back out. Either way the slot would otherwise hand
-    // a stale intent to the next un-maximize. Only when
-    // widths were actually rewritten: under "the client decides" the widths
-    // stay as they are, a maximized column stays maximized, and clearing the
-    // slot would make the next un-maximize fall back to the half-width
-    // proportion instead of the width the user had before.
+    // Nothing is maximized once every column is at the default, so the slot
+    // would otherwise hand a stale intent to the next un-maximize. Keyed on a
+    // default width being SUPPLIED, not on one having been written: a column
+    // already sitting at a full-width default needs no write and is still
+    // un-maximized afterwards, which is the case resetToDefaultsClearsThe-
+    // PreMaximizeSlot pins. Under "the client decides" there is no default,
+    // the widths stay as they are, a maximized column stays maximized, and
+    // clearing the slot would make the next un-maximize fall back to the
+    // half-width proportion instead of the width the user had before.
+    //
+    // "Un-maximized afterwards" holds for every default except one that
+    // itself RENDERS at full width. Those columns still measure maximized on
+    // the wire, and toggleMaximizeColumnAt's no-slot arm is what gives the
+    // user a way back out of them.
     if (defaultWidth) {
         m_preMaximizeColumnIdx = -1;
     }
