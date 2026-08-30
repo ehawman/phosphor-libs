@@ -384,20 +384,27 @@ inline constexpr QLatin1String Interface("org.plasmazones.EditorController");
 //       success on a silent no-op, so nothing short of a return value can carry
 //       that back.
 //
-//       False means THE STRIP DID NOT CHANGE, from either kind of refusal:
-//       refused at the boundary (no engine, empty screen id, the engine not
-//       active on that screen, the per-context gate closed), or accepted and
-//       acted on by nothing (no state for the context, an empty strip, a window
-//       no column holds, a column the toggle refuses). The effect's response is
-//       the same to both — put the bit back where the engine last had it — so
-//       the two are deliberately not distinguished on the wire.
+//       False means refused AT THE BOUNDARY (no engine, empty screen id, the
+//       engine not active on that screen, the per-context gate closed). It does
+//       not report what the engine did with an accepted call — an unknown
+//       window refuses inside the strip and still answers true, because the
+//       effect's response to that is the same as to success.
 //
-//       The MEANING of that boolean tightened after it was first introduced,
-//       from "the daemon accepted the request" to "the strip changed", and it
-//       was rewritten in place rather than taking a bump of its own for the
-//       reason v5 states above: no released peer ever spoke an intermediate
-//       version, so the steps within this cycle are unobservable outside the
-//       branch. A change to it AFTER v7 ships needs v8.
+//       Folded into this same unreleased cycle (v5's rule again — neither form
+//       ever shipped): the TileRequestEntry field is RETARGETED from
+//       columnMaximized to maximizedToEdges, same position after
+//       windowedFullscreen, signature unchanged at a(siiiissbbbbssiiibsb).
+//       The old flag was MEASURED (rendered extent vs work area) and mirrored
+//       maximize-column; the new one is DECLARED per-column state (niri
+//       maximize-window-to-edges: raw work area on both axes, gap-free),
+//       driven by the new Scrolling.toggleMaximizeToEdges verb, (ss) -> b on
+//       toggleMaximizeColumn's exact shape. The KWin maximize bit now mirrors
+//       ONLY this state; toggleMaximizeColumn reverts to a pure width verb
+//       with no wire representation (niri Mod+F), though it keeps its boolean
+//       return, and the effect's maximize interception dispatches the new
+//       verb instead. A peer mismatched on the retarget demarshals perfectly
+//       and then mirrors the wrong state — the handshake, not the signature,
+//       is what refuses that pairing.
 inline constexpr int ApiVersion = 7;
 inline constexpr int MinPeerApiVersion = 7;
 
