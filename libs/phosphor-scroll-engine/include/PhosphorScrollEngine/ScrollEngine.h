@@ -240,14 +240,26 @@ public:
     /// the strip does not hold it, which is what the compositor's maximize
     /// interception needs — that request names one window and the active
     /// column is frequently a different one.
-    void toggleMaximizeColumn(const QString& screenId, const QString& windowId = QString());
+    ///
+    /// Answers whether the strip actually CHANGED, which is the contract the
+    /// compositor's maximize interception is built on. That interception
+    /// dispatches toggleMaximizeToEdges below rather than this verb, and both
+    /// twins answer the same way so the wire shape and the effect's reply
+    /// handling do not have to fork: a request the engine quietly does nothing
+    /// with (no state for the context, an empty strip, a window no column
+    /// holds, a column the verb refuses) leaves the window holding the state
+    /// the USER asked for with no batch coming to impose the strip's answer.
+    /// False is the effect's cue to put the bit back where the engine last had
+    /// it.
+    bool toggleMaximizeColumn(const QString& screenId, const QString& windowId = QString());
     /// Toggle a column's maximize-to-edges state (full raw work area on both
     /// axes, gap-free; niri maximize-window-to-edges generalized to the
-    /// column). Same window/screen addressing as toggleMaximizeColumn, and
-    /// this is the verb the compositor's maximize interception dispatches:
-    /// the KWin maximize bit mirrors THIS state alone, toggleMaximizeColumn
-    /// being a pure width verb with no mirror.
-    void toggleMaximizeToEdges(const QString& screenId, const QString& windowId = QString());
+    /// column). Same window/screen addressing and the same changed-reporting
+    /// return as toggleMaximizeColumn, and this is the verb the compositor's
+    /// maximize interception dispatches: the KWin maximize bit mirrors THIS
+    /// state alone, toggleMaximizeColumn being a pure width verb with no
+    /// mirror.
+    bool toggleMaximizeToEdges(const QString& screenId, const QString& windowId = QString());
     void expandColumnToAvailableWidth(const QString& screenId);
     /// Equal shares of the viewport for every fully visible column
     /// (Karousel equalize). Refuses with fewer than two.

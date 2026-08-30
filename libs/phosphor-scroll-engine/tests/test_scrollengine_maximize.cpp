@@ -82,6 +82,49 @@ bool columnFlagged(ScrollEngine* engine, const QString& windowId)
     return idx >= 0 && st->strip().columns().at(idx).maximizedToEdges;
 }
 
+/// The tab currently SHOWN by the column holding @p windowId on S1, or an
+/// empty string when the strip does not hold it. Bounds-checked before the
+/// indexed read: activeTileIdx is model state, and a regression that leaves it
+/// out of range must fail the comparison rather than abort the binary.
+QString shownTabOf(ScrollEngine* engine, const QString& windowId)
+{
+    const ScrollState* st = stateFor(engine, QStringLiteral("S1"));
+    if (!st) {
+        return QString();
+    }
+    const int idx = st->strip().columnOfWindow(windowId);
+    if (idx < 0) {
+        return QString();
+    }
+    const Column& col = st->strip().columns().at(idx);
+    if (col.tiles.isEmpty() || col.activeTileIdx < 0 || col.activeTileIdx >= col.tiles.size()) {
+        return QString();
+    }
+    return col.tiles.at(col.activeTileIdx).windowId;
+}
+
+/// How many columns S1's strip holds, or -1 when the state is gone. The
+/// sentinel is unreachable for a live strip, so a dropped state fails rather
+/// than passing for the wrong reason.
+int columnCountOn(ScrollEngine* engine)
+{
+    const ScrollState* st = stateFor(engine, QStringLiteral("S1"));
+    return st ? st->strip().columnCount() : -1;
+}
+
+/// The extent owner of the column holding @p windowId on S1, or an empty
+/// string when the strip does not hold it. Empty is never the passing answer
+/// at any call site below.
+QString heightOwnerOf(ScrollEngine* engine, const QString& windowId)
+{
+    const ScrollState* st = stateFor(engine, QStringLiteral("S1"));
+    if (!st) {
+        return QString();
+    }
+    const int idx = st->strip().columnOfWindow(windowId);
+    return idx < 0 ? QString() : st->strip().columns().at(idx).heightOwnerId;
+}
+
 /// Every windowId carrying maximizedToEdges in the last emitted batch.
 QSet<QString> maximizedInBatch(const QSignalSpy& spy)
 {
@@ -132,10 +175,14 @@ private Q_SLOTS:
     void namedVerbTogglesBackOnASecondPress();
     void maximizeSurvivesAModeRoundTripWithoutItsRestoreSlot();
     void expellingFromAMaximizedColumnDoesNotMaximizeTheExpelledTile();
+    void verbReportsWhetherTheStripActuallyChanged();
     void maximizedToEdgesRoundTripsThroughTheBlob();
     void maximizedToEdgesTransfersOnAFuzzyAppIdClaim();
     void floatingASoleTileCarriesTheFlagBothWays();
     void floatingOneTileOfTwoLeavesTheFlagWithTheColumn();
+    void aLateArrivalDoesNotRewindAUserTabSwitch();
+    void aBurstStillLandsOnTheStashedTabWhenItArrivesLast();
+    void aLateArrivalDoesNotRewindAUserHeightOwnerChange();
 };
 
 // The maximize-to-edges flag lives on the COLUMN and must not travel with an
@@ -297,15 +344,23 @@ void TestScrollEngineMaximize::twoColumnsCanBeMaximizedAtOnce()
     engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|b"));
     QCoreApplication::processEvents();
 
-    // BOTH columns are full width at the same time. The headline claim, and
-    // asserted on the stored WIDTH rather than on a batch: these are the width
-    // verb's presses, which have no wire flag of their own, and only one of two
-    // full-width columns fits the viewport so the other's emitted rect is a
-    // parked one. The maximize arm writes Proportion(1.0) verbatim, so an
-    // implementation that un-maximized a on b's behalf would leave a at the
-    // no-slot fallback width instead and fail here.
+    // BOTH columns are full width at the same time. The headline claim the
+    // slot NAME promises, and asserted on the stored WIDTH rather than on the
+    // batch's flag membership: these are the width verb's presses, which carry
+    // no wire flag of their own since the split, and only one of two full-width
+    // columns fits the viewport so the other's emitted rect is a parked one.
+    // The maximize arm writes Proportion(1.0) verbatim, so an implementation
+    // that un-maximized a on b's behalf would leave a at the no-slot fallback
+    // width instead and fail here.
     QCOMPARE(widthOf(engine, QStringLiteral("app|a")), ColumnWidth::makeProportion(1.0));
     QCOMPARE(widthOf(engine, QStringLiteral("app|b")), ColumnWidth::makeProportion(1.0));
+    // The spy armed above is READ, rather than built and left unexamined: the
+    // presses moved real rects so a batch must exist, and it must publish
+    // maximizedToEdges for nobody. The width verb lighting the wire flag would
+    // put the titlebar button back on a plain full-width column, which is the
+    // behaviour the split removed.
+    QVERIFY2(!tiled.isEmpty(), "the maximize presses must emit a batch");
+    QVERIFY(maximizedInBatch(tiled).isEmpty());
 
     // a's stored width is gone with the single slot, so its un-maximize takes
     // the no-slot fallback rather than restoring aOriginal.
@@ -334,8 +389,18 @@ void TestScrollEngineMaximize::namedVerbTogglesBackOnASecondPress()
     // Focus a, act on b, so the two answers differ throughout.
     engine->windowFocused(QStringLiteral("app|a"), QStringLiteral("S1"));
     QCoreApplication::processEvents();
+    // A DISTINCTIVE width on a, for the reason twoColumnsCanBeMaximizedAtOnce
+    // spells out beside its own Fixed(377). Both columns were just opened and
+    // never sized, so without this aBefore == bBefore == the context default
+    // and the cross-talk guard at the end cannot discriminate: it would pass
+    // even if a's column had been handed b's width, and it would pass for any
+    // bug that simply left both at the default.
+    engine->setColumnWidth(ColumnWidth::makeFixed(311), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
     const ColumnWidth aBefore = widthOf(engine, QStringLiteral("app|a"));
     const ColumnWidth bBefore = widthOf(engine, QStringLiteral("app|b"));
+    QCOMPARE(aBefore, ColumnWidth::makeFixed(311));
+    QVERIFY2(aBefore != bBefore, "the two columns must start at distinguishable widths");
 
     engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|b"));
     QCoreApplication::processEvents();
@@ -368,11 +433,27 @@ void TestScrollEngineMaximize::maximizeSurvivesAModeRoundTripWithoutItsRestoreSl
     engine->windowOpened(QStringLiteral("app|b"), QStringLiteral("S1"), 0, 0);
     QCoreApplication::processEvents();
 
+    // A DISTINCTIVE pre-maximize width, for the reason the sibling slots spell
+    // out beside their own Fixed values. Without it the column starts at the
+    // context default, which is exactly what the no-usable-slot arm restores,
+    // so "the slot did not survive" would be indistinguishable from "the slot
+    // survived and restored the same number".
+    engine->windowFocused(QStringLiteral("app|a"), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
+    engine->setColumnWidth(ColumnWidth::makeFixed(423), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
+    const ColumnWidth preMaximizeWidth = widthOf(engine, QStringLiteral("app|a"));
+    QCOMPARE(preMaximizeWidth, ColumnWidth::makeFixed(423));
+
     engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|a"));
     QCoreApplication::processEvents();
+    // The wire flag is a SECOND press since the split: the width verb above
+    // moves the column, toggleMaximizeToEdges is what the effect mirrors. Both
+    // halves have to survive the round trip, so both are driven here.
     engine->toggleMaximizeToEdges(QStringLiteral("S1"), QStringLiteral("app|a"));
     QCoreApplication::processEvents();
     const ColumnWidth maximized = widthOf(engine, QStringLiteral("app|a"));
+    QVERIFY2(maximized != preMaximizeWidth, "the maximize must actually widen the column");
 
     // Mode reassignment of the same context — the engine-side proxy for a
     // placement-mode flip, which is arbitrated in the daemon and has no seam
@@ -384,6 +465,9 @@ void TestScrollEngineMaximize::maximizeSurvivesAModeRoundTripWithoutItsRestoreSl
     engine->setActiveScreens({});
     QCoreApplication::processEvents();
     engine->setActiveScreens({QStringLiteral("S1")});
+    // ARMED BEFORE the re-adoption, for the same emit-on-change reason: by the
+    // time the windows are back the flag is already settled, so a retile here
+    // emits nothing and a spy armed after it can never be read.
     QSignalSpy tiled(engine, &ScrollEngine::windowsTiled);
     engine->windowOpened(QStringLiteral("app|a"), QStringLiteral("S1"), 0, 0);
     engine->windowOpened(QStringLiteral("app|b"), QStringLiteral("S1"), 0, 0);
@@ -405,11 +489,72 @@ void TestScrollEngineMaximize::maximizeSurvivesAModeRoundTripWithoutItsRestoreSl
     QVERIFY2(maximizedInBatch(tiled).contains(QStringLiteral("app|a")),
              "the re-adopted column must re-publish maximizedToEdges, since nothing else restores the KWin bit");
 
-    // The slot did NOT survive, so this press takes the no-usable-slot arm.
+    // The slot did NOT survive, so this press takes the no-usable-slot arm,
+    // which restores the context DEFAULT rather than the user's old width.
+    // Asserted on BOTH counts: "narrower than full" alone also passes for a
+    // correct restore-to-old-width, which is the behaviour this slot exists to
+    // show did NOT survive the round trip.
     engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|a"));
     QCoreApplication::processEvents();
-    QVERIFY2(widthOf(engine, QStringLiteral("app|a")) != maximized,
-             "the press must leave the column narrower than full");
+    const ColumnWidth aAfterRoundTrip = widthOf(engine, QStringLiteral("app|a"));
+    QVERIFY2(aAfterRoundTrip != maximized, "the press must leave the column narrower than full");
+    QVERIFY2(aAfterRoundTrip != preMaximizeWidth,
+             "the pre-maximize slot did not survive the mode round trip, so the press must NOT restore it");
+}
+
+void TestScrollEngineMaximize::verbReportsWhetherTheStripActuallyChanged()
+{
+    // The return value is what the compositor's maximize interception steers
+    // on, and it has to mean "the strip changed", not "the call arrived".
+    //
+    // The effect no longer writes KWin's maximize bit before dispatching: the
+    // user's own flip stands for the length of the round trip, so a request
+    // this engine does nothing with leaves the window holding a state no batch
+    // is coming to correct. False is the effect's only cue to put it back.
+    // A verb that answered true for a no-op would strand the window silently.
+    //
+    // BOTH twins are probed. toggleMaximizeToEdges is the verb the effect
+    // actually dispatches, and toggleMaximizeColumn answers the same question
+    // for a scripted caller; they are kept identical by hand, so a drift in
+    // either has to fail here.
+    QObject owner;
+    ScrollEngine* engine = makeProviderEngine(&owner, {QStringLiteral("S1")});
+
+    // No windows anywhere: the empty-strip arm.
+    QVERIFY2(!engine->toggleMaximizeColumn(QStringLiteral("S1")), "an empty strip changed nothing");
+    QVERIFY2(!engine->toggleMaximizeToEdges(QStringLiteral("S1")), "an empty strip changed nothing to edges either");
+
+    engine->windowOpened(QStringLiteral("app|a"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+
+    // A window no column holds. columnOfWindow answers -1 and the strip
+    // refuses, which used to be reported as success because the effect's
+    // response was the same either way. It no longer is.
+    QVERIFY2(!engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|nosuchwindow")),
+             "a window the strip does not hold changed nothing");
+    QVERIFY2(!engine->toggleMaximizeToEdges(QStringLiteral("S1"), QStringLiteral("app|nosuchwindow")),
+             "a window the strip does not hold changed nothing to edges either");
+
+    // NOT probed here: an unowned screen id. resolveOperationScreen falls back
+    // to the active scrolling screen (then to the lexicographic minimum) for
+    // any id it does not recognise, so a bogus one acts on S1 and reports true
+    // — by design, and unreachable as a negative through this entry point. The
+    // screen-ownership refusal is the ADAPTOR's (refusesScreenVerb), which is
+    // where the D-Bus boundary tests cover it.
+
+    // And the positives, so the slot discriminates rather than just proving
+    // the verb can say no: both directions of a real toggle report true.
+    QVERIFY2(engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|a")),
+             "maximizing a real column changed the strip");
+    QCoreApplication::processEvents();
+    QVERIFY2(engine->toggleMaximizeColumn(QStringLiteral("S1"), QStringLiteral("app|a")),
+             "un-maximizing it changed the strip too");
+    QCoreApplication::processEvents();
+    QVERIFY2(engine->toggleMaximizeToEdges(QStringLiteral("S1"), QStringLiteral("app|a")),
+             "maximizing a real column to edges changed the strip");
+    QCoreApplication::processEvents();
+    QVERIFY2(engine->toggleMaximizeToEdges(QStringLiteral("S1"), QStringLiteral("app|a")),
+             "un-maximizing it to edges changed the strip too");
 }
 
 void TestScrollEngineMaximize::maximizedToEdgesRoundTripsThroughTheBlob()
@@ -596,6 +741,180 @@ void TestScrollEngineMaximize::floatingOneTileOfTwoLeavesTheFlagWithTheColumn()
     QCOMPARE(bCol, aCol);
     QVERIFY2(!columnFlagged(engine, QStringLiteral("app|b")),
              "a tile that floated out of a SHARED column must not re-maximize it on the way back");
+}
+
+// A three-tab column, left tabbed and focused on @p shownTab so the stash
+// will record that tab as the column's shown one. Shared by the three
+// stash-latch slots below, which differ only in the arrival order and in what
+// the user changes between two arrivals.
+//
+// The round trip itself belongs to the CALLER: each slot drives its own
+// setActiveScreens({}) / setActiveScreens({S1}) pair and then re-announces
+// tiles with plain windowOpened calls, because the arrival order is the thing
+// under test.
+namespace {
+
+void stashAThreeTabColumn(ScrollEngine* engine, const QString& shownTab)
+{
+    const QString s1 = QStringLiteral("S1");
+    engine->setCurrentDesktopForScreen(s1, 1);
+    engine->windowOpened(QStringLiteral("app|t1"), s1, 0, 0);
+    engine->windowOpened(QStringLiteral("app|t2"), s1, 0, 0);
+    engine->windowOpened(QStringLiteral("app|t3"), s1, 0, 0);
+    // Consume folds the NEXT column into the focused one, so both folds have
+    // to run from the first column.
+    engine->windowFocused(QStringLiteral("app|t1"), s1);
+    engine->consumeWindowIntoColumn(s1);
+    engine->windowFocused(QStringLiteral("app|t1"), s1);
+    engine->consumeWindowIntoColumn(s1);
+    engine->windowFocused(QStringLiteral("app|t1"), s1);
+    engine->toggleColumnTabbed(s1);
+    engine->windowFocused(shownTab, s1);
+    QCoreApplication::processEvents();
+}
+
+} // namespace
+
+void TestScrollEngineMaximize::aLateArrivalDoesNotRewindAUserTabSwitch()
+{
+    // The stashed shown tab is re-asserted only until it has actually taken
+    // effect once. Before the latch, EVERY arrival of the stashed column
+    // replayed it, so a user who switched tab between two sibling arrivals had
+    // the switch silently undone by the later one.
+    //
+    // The tabbed column under test is deliberately NOT the focused one, and a
+    // second column holds the focus throughout. The restore's FOCUS block runs
+    // the same latch idea a few lines further down, and on a tabbed column
+    // focusWindow also sets the shown tab — so with the focus sitting on the
+    // column under test, the focus hand-back re-establishes the user's tab and
+    // the slot passes whether or not the shown-tab latch exists. Parking the
+    // focus elsewhere leaves the tab block as the only writer of this column's
+    // activeTileIdx across the arrival being tested.
+    QObject owner;
+    ScrollEngine* engine = makeProviderEngine(&owner, {QStringLiteral("S1")});
+    stashAThreeTabColumn(engine, QStringLiteral("app|t1"));
+    // The focus holder, in a column of its own.
+    engine->windowOpened(QStringLiteral("app|f1"), QStringLiteral("S1"), 0, 0);
+    engine->windowFocused(QStringLiteral("app|f1"), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
+
+    ScrollState* before = stateFor(engine, QStringLiteral("S1"));
+    QVERIFY(before);
+    QCOMPARE(before->strip().columnCount(), 2);
+    QCOMPARE(before->strip().columns().at(0).tiles.size(), 3);
+    QCOMPARE(before->strip().columns().at(0).display, ColumnDisplay::Tabbed);
+    // The stash records THIS as the tabbed column's shown tab, and the focus
+    // as the OTHER column's window, so the two blocks really are aimed at
+    // different columns.
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t1"));
+    QCOMPARE(before->strip().activeWindowId(), QStringLiteral("app|f1"));
+    QVERIFY2(before->strip().columnOfWindow(QStringLiteral("app|f1"))
+                 != before->strip().columnOfWindow(QStringLiteral("app|t1")),
+             "the focus must sit outside the tabbed column, or the focus block masks the tab block");
+
+    // Mode reassignment of the same context: teardown stashes the strip.
+    engine->setActiveScreens({});
+    QVERIFY(!engine->isWindowTracked(QStringLiteral("app|t1")));
+    engine->setActiveScreens({QStringLiteral("S1")});
+
+    // Two of the three tabs and the focus holder come back. The stashed tab is
+    // in force again.
+    engine->windowOpened(QStringLiteral("app|t1"), QStringLiteral("S1"), 0, 0);
+    engine->windowOpened(QStringLiteral("app|t2"), QStringLiteral("S1"), 0, 0);
+    engine->windowOpened(QStringLiteral("app|f1"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+    QVERIFY2(shownTabOf(engine, QStringLiteral("app|t1")) == QStringLiteral("app|t1"),
+             "the stashed tab must take effect during the burst, or the rewind below is unfalsifiable");
+
+    // The USER switches tab while the third sibling is still away, then goes
+    // back to the other column. The tab switch survives that (activeTileIdx is
+    // per column), and the focus is parked off the column again for the
+    // arrival below.
+    engine->windowFocused(QStringLiteral("app|t2"), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
+    engine->windowFocused(QStringLiteral("app|f1"), QStringLiteral("S1"));
+    QCoreApplication::processEvents();
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
+    ScrollState* mid = stateFor(engine, QStringLiteral("S1"));
+    QVERIFY(mid);
+    QCOMPARE(mid->strip().activeWindowId(), QStringLiteral("app|f1"));
+
+    // The late sibling arrives. It owes the column the tab it was showing
+    // immediately before this insert, not the stashed one.
+    engine->windowOpened(QStringLiteral("app|t3"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+    QCOMPARE(columnCountOn(engine), 2);
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
+}
+
+void TestScrollEngineMaximize::aBurstStillLandsOnTheStashedTabWhenItArrivesLast()
+{
+    // The property the latch must not break. A guard that simply stopped after
+    // the first arrival would leave the shown tab wherever the last insert put
+    // it, because an arrival cannot put a tab in force while that tab is still
+    // away. The latch closes on the value TAKING EFFECT, not on the first try.
+    QObject owner;
+    ScrollEngine* engine = makeProviderEngine(&owner, {QStringLiteral("S1")});
+    stashAThreeTabColumn(engine, QStringLiteral("app|t2"));
+
+    ScrollState* before = stateFor(engine, QStringLiteral("S1"));
+    QVERIFY(before);
+    QCOMPARE(before->strip().columns().at(0).display, ColumnDisplay::Tabbed);
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t2")), QStringLiteral("app|t2"));
+
+    engine->setActiveScreens({});
+    QVERIFY(!engine->isWindowTracked(QStringLiteral("app|t2")));
+    engine->setActiveScreens({QStringLiteral("S1")});
+
+    // The stashed tab announces LAST, so the two arrivals before it cannot put
+    // it in force and must not spend the column's one restore.
+    engine->windowOpened(QStringLiteral("app|t1"), QStringLiteral("S1"), 0, 0);
+    engine->windowOpened(QStringLiteral("app|t3"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+    engine->windowOpened(QStringLiteral("app|t2"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+
+    QCOMPARE(columnCountOn(engine), 1);
+    QCOMPARE(shownTabOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
+}
+
+void TestScrollEngineMaximize::aLateArrivalDoesNotRewindAUserHeightOwnerChange()
+{
+    // The extent owner carries its own latch on the same terms as the shown
+    // tab, and is a genuinely different question: which tab SIZES the column,
+    // not which one is on show. Driven through the strip rather than a resize
+    // verb, which is where the engine's own restore and float arms set it too.
+    QObject owner;
+    ScrollEngine* engine = makeProviderEngine(&owner, {QStringLiteral("S1")});
+    stashAThreeTabColumn(engine, QStringLiteral("app|t1"));
+
+    ScrollState* before = stateFor(engine, QStringLiteral("S1"));
+    QVERIFY(before);
+    QCOMPARE(before->strip().columns().at(0).display, ColumnDisplay::Tabbed);
+    // t1 owns the extent at stash time, so that is what the stash records.
+    QCOMPARE(heightOwnerOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t1"));
+
+    engine->setActiveScreens({});
+    QVERIFY(!engine->isWindowTracked(QStringLiteral("app|t1")));
+    engine->setActiveScreens({QStringLiteral("S1")});
+
+    engine->windowOpened(QStringLiteral("app|t1"), QStringLiteral("S1"), 0, 0);
+    engine->windowOpened(QStringLiteral("app|t2"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+    QVERIFY2(heightOwnerOf(engine, QStringLiteral("app|t1")) == QStringLiteral("app|t1"),
+             "the stashed owner must be in force during the burst, or the rewind below is unfalsifiable");
+
+    // The user hands the extent to the other tab while the third is away.
+    ScrollState* mid = stateFor(engine, QStringLiteral("S1"));
+    QVERIFY(mid);
+    QVERIFY(mid->strip().setTabbedHeightOwner(QStringLiteral("app|t2")));
+    QCOMPARE(heightOwnerOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
+
+    engine->windowOpened(QStringLiteral("app|t3"), QStringLiteral("S1"), 0, 0);
+    QCoreApplication::processEvents();
+    QCOMPARE(columnCountOn(engine), 1);
+    QCOMPARE(heightOwnerOf(engine, QStringLiteral("app|t1")), QStringLiteral("app|t2"));
 }
 
 QTEST_GUILESS_MAIN(TestScrollEngineMaximize)
