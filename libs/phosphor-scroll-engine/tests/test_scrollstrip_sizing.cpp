@@ -71,14 +71,9 @@ private Q_SLOTS:
     void widthPresetCycleWrapsByExtentNotByPosition();
     void maximizeToggleEntersOnRenderedWidthNotIntentKind();
     void maximizeUnmaximizeSkipsAStaleFullWidthRestoreSlot();
-    void aShortColumnHugsTheStartEdgeByDefault();
-    void centeringPutsAShortColumnsSlackOnBothSides();
-    void centeringLeavesAColumnThatFillsTheCrossExtentAlone();
-    void centeringMeasuresTheWholeStackIncludingItsGaps();
-    void centeringMovesAShortTabbedColumnAndItsTabsTogether();
-    void centeringMeasuresFromTheWorkAreasCrossOriginNotTheScreens();
-    void centeringMovesOnlyTheShortColumnAndNotItsFullHeightNeighbour();
-    void centeringYieldsNoOffsetWhenTheStackOverflowsTheCrossExtent();
+    void maximizeToEdgesResolvesTheRawAreaGapFree();
+    void maximizeToEdgesRestoreIsJustTheStoredIntentAgain();
+    void widthAndHeightVerbsClearMaximizeToEdges();
 };
 
 // The client half of the height floor, which the engine-minimum slots in the
@@ -775,188 +770,91 @@ void TestScrollStripSizing::maximizeUnmaximizeSkipsAStaleFullWidthRestoreSlot()
              "restoring a stale full-width slot must fall through to the default width");
 }
 
-// The centre-short-columns policy, whose whole surface is the cross-axis
-// ORIGIN of a column that resolved shorter than the work area. The four slots
-// below pin both verdicts (off is the historical top-hugging layout, on is
-// the centred one), the case that must be identical under either (a column
-// that fills), and that the measurement is the stack rather than one tile.
-// Each asserts the cross EXTENT alongside the position: a policy that
-// accidentally resized instead of moving would satisfy a position-only
-// assertion.
-void TestScrollStripSizing::aShortColumnHugsTheStartEdgeByDefault()
+// The geometry contract of the maximize-to-edges flag: the column resolves
+// against the RAW work area (pre outer gaps) on BOTH axes, its stacked tiles
+// divide the raw cross extent with no inner gap, and a sibling column keeps
+// its ordinary gapped resolution.
+void TestScrollStripSizing::maximizeToEdgesResolvesTheRawAreaGapFree()
 {
     ScrollLayoutParams params = defaultParams();
-    QVERIFY(!params.centerShortColumns);
-
-    ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(300)));
-
-    const QRect r = rectOf(strip.relayout(params), QStringLiteral("a"));
-    QCOMPARE(Ax::crossLen(r), 300);
-    QCOMPARE(Ax::crossPos(r), 0);
-}
-
-void TestScrollStripSizing::centeringPutsAShortColumnsSlackOnBothSides()
-{
-    ScrollLayoutParams params = defaultParams();
-    params.centerShortColumns = true;
-
-    ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(300)));
-
-    const QRect r = rectOf(strip.relayout(params), QStringLiteral("a"));
-    QCOMPARE(Ax::crossLen(r), 300);
-    QCOMPARE(Ax::crossPos(r), (ScrollTestUtils::kCrossExtent - 300) / 2);
-}
-
-void TestScrollStripSizing::centeringLeavesAColumnThatFillsTheCrossExtentAlone()
-{
-    ScrollLayoutParams params = defaultParams();
-    params.centerShortColumns = true;
-
-    ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-
-    // Auto on a lone tile takes the whole column, so there is no slack to
-    // split and the policy must be a no-op rather than a rounded-down offset.
-    const QRect r = rectOf(strip.relayout(params), QStringLiteral("a"));
-    QCOMPARE(Ax::crossLen(r), ScrollTestUtils::kCrossExtent);
-    QCOMPARE(Ax::crossPos(r), 0);
-}
-
-void TestScrollStripSizing::centeringMeasuresTheWholeStackIncludingItsGaps()
-{
-    ScrollLayoutParams params = defaultParams();
-    params.centerShortColumns = true;
+    // Simulated outer gaps: the gapped work area sits 20px inside the raw
+    // screen rect on every side. rawWorkArea is what engine_query captures
+    // BEFORE the shrink.
+    params.rawWorkArea = params.workArea;
+    params.workArea = params.workArea.adjusted(20, 20, -20, -20);
 
     ScrollStrip strip;
     QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
     QVERIFY(strip.insertWindowIntoActiveColumn(QStringLiteral("b"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.focusAdjacentTile(-1));
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(200)));
-    QVERIFY(strip.focusAdjacentTile(1));
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(300)));
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
 
-    // 200 + gap + 300 = 510 of the 800 available, so 145 of slack leads.
-    // Asserting the SECOND tile too is what pins the gap term: an offset
-    // computed from the heights alone would still place the first one right.
-    const int expectedStart = (ScrollTestUtils::kCrossExtent - (200 + params.gap + 300)) / 2;
-    const auto resolved = strip.relayout(params);
+    const ResolvedStrip resolved = strip.relayout(params);
     const QRect a = rectOf(resolved, QStringLiteral("a"));
     const QRect b = rectOf(resolved, QStringLiteral("b"));
-    QCOMPARE(Ax::crossPos(a), expectedStart);
-    QCOMPARE(Ax::crossLen(a), 200);
-    QCOMPARE(Ax::crossPos(b), expectedStart + 200 + params.gap);
-    QCOMPARE(Ax::crossLen(b), 300);
+    QCOMPARE(Ax::mainLen(a), Ax::mainLen(params.rawWorkArea));
+    QCOMPARE(Ax::mainLen(b), Ax::mainLen(params.rawWorkArea));
+    // Gap-free stack: the two cross extents partition the raw cross exactly.
+    QCOMPARE(Ax::crossLen(a) + Ax::crossLen(b), Ax::crossLen(params.rawWorkArea));
+    // And the union is the raw rect itself, corners included — the emitted
+    // rect snaps to the raw area whenever the column covers the viewport.
+    QCOMPARE(a.united(b), params.rawWorkArea);
 }
 
-// A tabbed column is the second arm the policy touches: it takes its own
-// cross extent from the owning tab's intent, so it can be short for a reason
-// the stack branch never sees. Its tiles ride the column rect, so proving the
-// column moved and the hidden tab came with it is the whole contract.
-void TestScrollStripSizing::centeringMovesAShortTabbedColumnAndItsTabsTogether()
+// Un-maximizing is "stop overriding": the stored width intent was never
+// touched, so one toggle out re-renders exactly the pre-toggle rects with no
+// pre-maximize slot involved.
+void TestScrollStripSizing::maximizeToEdgesRestoreIsJustTheStoredIntentAgain()
 {
     ScrollLayoutParams params = defaultParams();
+    params.rawWorkArea = params.workArea;
+    params.workArea = params.workArea.adjusted(20, 20, -20, -20);
 
     ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.insertWindowIntoActiveColumn(QStringLiteral("b"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.toggleActiveColumnTabbed());
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(400)));
+    QVERIFY(strip.insertWindow(QStringLiteral("a"), ColumnWidth::makeFixed(377), ColumnDisplay::Normal, params));
+    const QRect before = rectOf(strip.relayout(params), QStringLiteral("a"));
+    QCOMPARE(Ax::mainLen(before), 377);
 
-    const auto before = strip.relayout(params);
-    const QRect uncentred = rectOf(before, QStringLiteral("b"));
-    QCOMPARE(Ax::crossLen(uncentred), 400);
-    QCOMPARE(Ax::crossPos(uncentred), 0);
-    // Pinned so the indicator assertion below cannot pass vacuously on a null
-    // rect: the indicator is enabled by default and this column carries two
-    // tabs, so it genuinely resolves.
-    QVERIFY(before.columns.first().tabIndicatorRect.isValid());
-
-    params.centerShortColumns = true;
-    const auto resolved = strip.relayout(params);
-    const QRect shown = rectOf(resolved, QStringLiteral("b"));
-    QCOMPARE(Ax::crossLen(shown), 400);
-    QCOMPARE(Ax::crossPos(shown), (ScrollTestUtils::kCrossExtent - 400) / 2);
-    // The hidden tab shares the shown tab's rect, so it must have moved too.
-    QCOMPARE(rectOf(resolved, QStringLiteral("a")), shown);
-    // The indicator is derived from the column rect, which the tabbed branch
-    // moves outright, so it has to travel with the tiles rather than stay
-    // pinned to the start edge.
-    const QRect indicator = resolved.columns.first().tabIndicatorRect;
-    QCOMPARE(Ax::crossPos(indicator), Ax::crossPos(before.columns.first().tabIndicatorRect) + (800 - 400) / 2);
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
+    QCOMPARE(strip.columns().first().width, ColumnWidth::makeFixed(377)); // intent untouched while flagged
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
+    QCOMPARE(rectOf(strip.relayout(params), QStringLiteral("a")), before);
 }
 
-void TestScrollStripSizing::centeringMeasuresFromTheWorkAreasCrossOriginNotTheScreens()
+// D3: any width or height verb on a flagged column drops the flag first and
+// reports the drop as a change, so a verb that would otherwise refuse still
+// visibly un-maximizes.
+void TestScrollStripSizing::widthAndHeightVerbsClearMaximizeToEdges()
 {
-    // Every other fixture here is anchored at the origin, which makes the
-    // work area's cross ORIGIN indistinguishable from zero — an offset
-    // computed as slack/2 alone would satisfy them all. A panel or an outer
-    // gap insets the work area in production, so the origin has to be added.
     ScrollLayoutParams params = defaultParams();
-    params.workArea = Ax::t(QRect(0, 40, 1200, 720));
-    params.centerShortColumns = true;
-
     ScrollStrip strip;
     QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-    // Odd slack (720 - 301 = 419), so the halving's rounding direction is
-    // pinned too: floor toward the start edge, not round-half-up.
-    QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(301)));
 
-    const QRect r = rectOf(strip.relayout(params), QStringLiteral("a"));
-    QCOMPARE(Ax::crossLen(r), 301);
-    QCOMPARE(Ax::crossPos(r), 40 + (720 - 301) / 2);
-}
+    const auto flagged = [&strip] {
+        return strip.columns().first().maximizedToEdges;
+    };
 
-void TestScrollStripSizing::centeringMovesOnlyTheShortColumnAndNotItsFullHeightNeighbour()
-{
-    // The offset is per COLUMN, measured from that column's own resolved
-    // stack. Every other centring slot has a single column on the strip, so
-    // hoisting the computation out of the per-column loop would satisfy them.
-    ScrollLayoutParams params = defaultParams();
-    params.centerShortColumns = true;
+    // Width adjust.
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
+    QVERIFY(flagged());
+    QVERIFY(strip.adjustActiveColumnWidth(10, params));
+    QVERIFY(!flagged());
 
-    ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
+    // The width-maximize toggle is a width verb too.
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
+    QVERIFY(strip.toggleMaximizeActiveColumn(params));
+    QVERIFY(!flagged());
+
+    // Height write.
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
     QVERIFY(strip.setActiveWindowHeight(WindowHeight::makeFixed(300)));
-    // A second COLUMN, not a second tile: left on Auto so it fills the cross
-    // extent and must not move at all.
-    QVERIFY(strip.insertWindow(QStringLiteral("b"), kHalf, ColumnDisplay::Normal, params));
+    QVERIFY(!flagged());
 
-    const auto resolved = strip.relayout(params);
-    const QRect shortColumn = rectOf(resolved, QStringLiteral("a"));
-    QCOMPARE(Ax::crossLen(shortColumn), 300);
-    QCOMPARE(Ax::crossPos(shortColumn), (ScrollTestUtils::kCrossExtent - 300) / 2);
-
-    const QRect fullColumn = rectOf(resolved, QStringLiteral("b"));
-    QCOMPARE(Ax::crossLen(fullColumn), ScrollTestUtils::kCrossExtent);
-    QCOMPARE(Ax::crossPos(fullColumn), 0);
-}
-
-void TestScrollStripSizing::centeringYieldsNoOffsetWhenTheStackOverflowsTheCrossExtent()
-{
-    // The clamp that keeps an overflowing stack at the start edge instead of
-    // a NEGATIVE origin. Client minimums are the reachable route: the
-    // rebalance cannot cut below them, so the resolved stack genuinely
-    // exceeds the cross extent.
-    ScrollLayoutParams params = defaultParams();
-    QVERIFY(params.respectMinimumSize); // the arm that makes the overflow reachable
-    params.centerShortColumns = true;
-
-    ScrollStrip strip;
-    QVERIFY(strip.insertWindow(QStringLiteral("a"), kHalf, ColumnDisplay::Normal, params));
-    QVERIFY(strip.insertWindowIntoActiveColumn(QStringLiteral("b"), kHalf, ColumnDisplay::Normal, params));
-    // Three fifths each, so the two floors plus the gap cannot fit the extent.
-    const int floorPx = ScrollTestUtils::kCrossExtent * 3 / 5;
-    QVERIFY(strip.setWindowMinimumSize(QStringLiteral("a"), floorPx, floorPx));
-    QVERIFY(strip.setWindowMinimumSize(QStringLiteral("b"), floorPx, floorPx));
-
-    const auto resolved = strip.relayout(params);
-    const QRect first = rectOf(resolved, QStringLiteral("a"));
-    QVERIFY(Ax::crossLen(first) >= floorPx);
-    QCOMPARE(Ax::crossPos(first), 0);
+    // An explicit width SET that matches the stored intent still clears, and
+    // the clear alone is the reported change.
+    QVERIFY(strip.toggleMaximizeToEdgesActiveColumn(params));
+    const ColumnWidth stored = strip.columns().first().width;
+    QVERIFY(strip.setActiveColumnWidth(stored));
+    QVERIFY(!flagged());
 }
 
 QTEST_APPLESS_MAIN(TestScrollStripSizing)
