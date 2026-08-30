@@ -574,32 +574,25 @@ void VirtualDesktopManager::removeScreenDesktop(const QString& screenId)
     m_screenDesktops.remove(screenId);
 }
 
-void VirtualDesktopManager::seedScreenDesktop(const QString& screenId, int desktop)
+void VirtualDesktopManager::renameScreen(const QString& oldId, const QString& newId)
 {
-    if (screenId.isEmpty() || desktop < 1) {
+    if (oldId.isEmpty() || newId.isEmpty() || oldId == newId) {
         return;
     }
-    m_screenDesktops.insert(screenId, desktop);
-    Q_EMIT screenDesktopSeeded(screenId, desktop);
-}
-
-void VirtualDesktopManager::setBaselineDesktopIds(const QStringList& desktopIds)
-{
-    if (desktopIds.isEmpty()) {
+    const auto from = m_screenDesktops.constFind(oldId);
+    if (from == m_screenDesktops.constEnd()) {
+        return; // nothing recorded under the dead id
+    }
+    const int desktop = from.value();
+    m_screenDesktops.remove(oldId);
+    // A live-id row already exists: it is a fresher report than the one we
+    // would carry over, so it stands and the carried value is discarded. The
+    // value under newId did not change, so nothing is emitted.
+    if (m_screenDesktops.contains(newId)) {
         return;
     }
-    if (m_desktopIds.isEmpty()) {
-        // No snapshot yet: the first one compares against this.
-        m_baselineDesktopIds = desktopIds;
-        return;
-    }
-    // The snapshot is already here, so the stores it renumbers are keyed on
-    // the baseline's positions until this goes out. The per-screen mirror is
-    // not touched: every screen in it was reported in the live numbering.
-    const PhosphorEngine::DesktopRemap remap = PhosphorEngine::DesktopRemap::fromIds(desktopIds, m_desktopIds);
-    if (!remap.isIdentity()) {
-        Q_EMIT desktopsRenumbered(remap);
-    }
+    m_screenDesktops.insert(newId, desktop);
+    Q_EMIT screenDesktopChanged(newId, desktop);
 }
 
 void VirtualDesktopManager::clampScreenDesktopsToCount()
