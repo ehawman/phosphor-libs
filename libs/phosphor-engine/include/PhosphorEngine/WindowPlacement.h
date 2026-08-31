@@ -101,18 +101,28 @@ struct WindowPlacement
     // ── Recency (most-recent-wins ordering; stamped by the store) ──
     quint64 sequence = 0;
 
-    /// TRANSIENT, never serialized: true only for a record this daemon read back
-    /// from disk at startup and has not yet re-captured live. It is what makes
-    /// the cross-desktop restore (WindowTrackingAdaptor::applyPersistedDesktopRestore)
-    /// a genuine login-time behaviour without a timer — the flag can only ever be
-    /// set on a record that predates this daemon's start, and the first live
-    /// engine capture clears it, so the restore fires at most once per record and
-    /// never for a placement made in this session.
-    ///
-    /// Deliberately absent from sameContentAs: it is not part of the persisted
-    /// content, and letting it count as a change would make the clearing merge
-    /// re-mark the store dirty and reschedule the save timer on every capture.
-    bool fromPersistedSession = false;
+    // ── Cross-screen reclaim credit ──
+    /// Whether this record may power the cross-screen reclaim's appId-sibling
+    /// fallback (WindowPlacementStore::peekForReclaim). The reclaim exists for
+    /// SESSION RESTORE — KWin reopening a logout-surviving window on a
+    /// nondeterministic output — so only a record whose window was live at the
+    /// last save is evidence of a misplaced restore. A record whose window
+    /// closed mid-session is reopen memory, not restore evidence: left
+    /// eligible, it teleports every later same-app window (a detached browser
+    /// tab, a Ctrl+N) to wherever the last sibling died. Defaults true (a
+    /// runtime capture describes a live window); cleared by
+    /// markInstanceClosed on close and by takeForReopen's per-open credit
+    /// burn; persisted as "liveAtSave" with serialize() re-deriving the value
+    /// from the live-instance probe (plus a shutdown-close grace) so the
+    /// graveyard dies across sessions while logout closes keep their credit.
+    /// Deliberately OUTSIDE sameContentAs (like sequence): credit flips must
+    /// not defeat the merge's content-identical short-circuit.
+    bool reclaimEligible = true;
+    /// When markInstanceClosed saw this window close (msecs since epoch), 0 if
+    /// never. In-memory only — serialize() reads it for the shutdown-close
+    /// grace (a close moments before the final logout save must still persist
+    /// as restore evidence); never written to JSON.
+    qint64 closedAtMsecs = 0;
 
     bool isValid() const
     {
@@ -312,6 +322,7 @@ struct WindowPlacement
         }
 
         obj[QLatin1String("seq")] = static_cast<double>(sequence);
+        obj[QLatin1String("liveAtSave")] = reclaimEligible;
         return obj;
     }
 
@@ -360,22 +371,10 @@ struct WindowPlacement
         }
 
         p.sequence = static_cast<quint64>(obj.value(QLatin1String("seq")).toDouble());
-        // fromJson is the primary producer of this flag, but NOT the only one:
-        // WindowPlacementStore::record()'s append branch copies an incoming
-        // record wholesale, so a persisted record replayed through record()
-        // (deserialize) or re-recorded by takeForReopen carries the flag with
-        // it. Both of those are startup-time or already-spent paths.
-        //
-        // Deserialize itself is not unique either. WTA::loadState runs from the
-        // WindowTrackingAdaptor constructor, and again through the engines' load
-        // delegate (wired for the snap, autotile and scroll engines) driven from
-        // Daemon::finalizeStartup, so the store is loaded at least twice per
-        // startup and every load re-arms every record. The flag's correctness
-        // therefore rests on all of those calls being startup-time, which is why
-        // it is ALSO cleared by the first live engine capture rather than
-        // relying on the load being unique. There is no matching key in toJson:
-        // the flag must not survive a save/load round trip.
-        p.fromPersistedSession = true;
+        // Missing key (a record persisted by a pre-credit build) reads TRUE:
+        // one legacy session behaves exactly as before, and the next save
+        // stamps the derived value. Not migration code — a default.
+        p.reclaimEligible = obj.value(QLatin1String("liveAtSave")).toBool(true);
         return p;
     }
 };
