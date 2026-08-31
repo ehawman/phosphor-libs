@@ -127,27 +127,22 @@ public:
     /// live window's own context-rejected verdict, not an open that used up
     /// a restore.
     ///
-    /// The burn is per CALL, so a caller that re-drives the open path for a
-    /// window ALREADY LIVE in its own state must pass @p burnCredit false —
-    /// a migration is not an open, and spending a session-restore credit on
-    /// one takes it from a sibling that has not reopened yet. The engines
-    /// differ in how they reach that verdict, and only ScrollEngine has to
-    /// state it here:
-    ///  - AutotileEngine::insertWindow skips the call entirely on a migration
-    ///    re-add (and on a pre-seeded insert), so it never reaches the burn.
-    ///  - ScrollEngine::insertOpenedWindow re-runs the whole open path on a
-    ///    migration by design, so it passes @p burnCredit instead. Only a
-    ///    SAME-SCREEN context change gets that far: a cross-screen migration
-    ///    fails the accept's screen term, and the exact-final early return
-    ///    below fires before the burn.
-    /// A missed burn still fails safe on its own (the credit is taken by the
-    /// close-time revoke instead); the parameter exists so the accounting is
-    /// stated by the caller that knows, not inferred here.
-    ///
-    /// @p burnCredit false suppresses ONLY the credit burn. Consumption,
-    /// re-binding and re-recording are unchanged.
+    /// The burn is per CALL, and the tiling engines do not call this exactly
+    /// once per open — the accounting is approximate in both directions, on
+    /// purpose, because both errors fail SAFE (a missed burn leaves a credit
+    /// the close-time revoke will take instead; an extra burn only makes a
+    /// reclaim less likely, never wrong):
+    ///  - AutotileEngine::insertWindow calls this only when its earlier tiers
+    ///    left the window uninserted AND the arrival is not a migration
+    ///    re-add, so a pre-seeded open burns nothing.
+    ///  - ScrollEngine::insertOpenedWindow has no migration guard, so a live
+    ///    window changing screen or desktop context re-drives the open path
+    ///    and burns again. It can only burn a NON-live record, so the cost is
+    ///    at most one not-yet-reopened sibling's restore credit.
+    /// A caller that needs exactly-once accounting must gate its own call;
+    /// do not read the burn as a per-open counter.
     std::optional<WindowPlacement> takeForReopen(const QString& engineId, const QString& windowId, const QString& appId,
-                                                 const QString& screenId, bool burnCredit = true);
+                                                 const QString& screenId);
 
     /// Non-consuming lookup (unlike take): the record for the same live instance, else
     /// the NEWEST record in the appId bucket whose `accept` passes. Leaves the
@@ -235,6 +230,41 @@ public:
     /// credit instead of leaving it dangling for a later same-app open.
     /// Returns true when a credit was burned.
     bool burnReclaimCredit(const QString& windowId, const QString& appId);
+
+    /// Reserve, once per opening window instance, the record that instance owns.
+    ///
+    /// WHY THIS EXISTS. Two independent selectors read a record for the same
+    /// opening window: the daemon's cross-desktop restore through peek() (newest
+    /// first) and the engines' restore through take() / takeForReopen(). At login
+    /// every uuid is fresh, so both always fall to their appId branch, and their
+    /// orders differ — a multi-window app got one record's DESKTOP paired with a
+    /// different record's ZONE. Worse, an already-home window could consume a
+    /// SIBLING's record, so that sibling never returned to its desktop at all.
+    ///
+    /// The fix has to be a RESERVATION, never a predicate. "Skip armed records"
+    /// or "skip non-same-instance records" both look right and both destroy the
+    /// feature: after a logout EVERY record is persisted-armed and NONE is
+    /// same-instance, so such a predicate refuses the whole bucket. Instead the
+    /// first daemon-side touch of an opening window claims one record, and every
+    /// later reader honours that claim.
+    ///
+    /// Non-consuming and idempotent: repeat calls for the same instance return
+    /// the same record for the life of the claim. Selection is the same-instance
+    /// record when one carries restorable content (the daemon-restart shape,
+    /// uuid intact — never the slot-less geometry stub every open writes), else
+    /// the NEWEST unclaimed record in the appId bucket that is not bound to a
+    /// still-live sibling. Newest matches peek() and takeForReopen(); take()'s
+    /// oldest-first is a starvation order, not a claim about ownership, and with
+    /// N windows the SET consumed is the same either way.
+    ///
+    /// Returns the claimed record, or nullopt when nothing is claimable.
+    std::optional<WindowPlacement> claimForOpen(const QString& windowId, const QString& appId);
+
+    /// Drop @p windowId's open claim. Called when the window closes, so a claim
+    /// never outlives the instance that made it. Consumption through take() /
+    /// takeForReopen() releases it too — after the re-bind the record IS the
+    /// window's own, and the claim is redundant identity.
+    void releaseOpenClaim(const QString& windowId);
 
     /// Inject the live-window probe takeForReopen's appId fallback uses to
     /// skip records bound to a still-open window (see its doc). Answers per
