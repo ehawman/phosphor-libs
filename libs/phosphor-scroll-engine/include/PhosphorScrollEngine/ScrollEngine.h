@@ -1336,23 +1336,14 @@ private:
     /// float-back position restore — the same record consumption and
     /// geometry emit the record-float branch of insertOpenedWindow performs.
     /// Without it an engine-decided float leaves the record stale in the
-    /// FIFO and forgets the remembered position autotile restores.
-    void restoreFloatRecordForOpen(const QString& windowId, const QString& screenId);
-    /// Emit geometryRestoreRequested for @p record's free rect when the gate allows it (see the definition).
-    void emitGatedFloatGeometryRestore(const QString& windowId, const PhosphorEngine::WindowPlacement& record,
+    /// FIFO and forgets the remembered position autotile restores. True: moved.
+    bool restoreFloatRecordForOpen(const QString& windowId, const QString& screenId);
+    /// Emit geometryRestoreRequested for @p record's remembered free rect, if
+    /// the restore gate allows it and the rect belongs to the opening screen.
+    /// Shared by the two float-restore entry points; see the definition.
+    bool emitGatedFloatGeometryRestore(const QString& windowId, const PhosphorEngine::WindowPlacement& record,
                                        const QString& screenId);
-    /// Active = user float (windowFloatingChanged), Passive = engine-initiated (windowFloatingStateSynced).
-    enum class FloatAnnounce : quint8 {
-        Active,
-        Passive
-    };
-    void announceFloat(FloatAnnounce announce, const QString& windowId, bool floating, const QString& screenId);
-    /// Queue @p windowId for announceReleasedFullscreenHolds when its slot carries the hold.
-    void rememberReleasedFullscreenHold(const QString& windowId);
-    void announceReleasedFullscreenHolds();
-    /// A same-key re-announce of a held window is the compositor's return (its record is gone).
-    /// @p fullscreenHold on floatWindowInternal stamps the hold on the slot BEFORE the announce.
-    void settleReannouncedFullscreenHold(const QString& windowId);
+    void restoreFreeSizeForFloatedOpen(const QString& windowId, const QString& screenId, const QSize& workAreaSize);
     bool floatWindowInternal(ScrollState* state, const PhosphorEngine::PlacementStateKey& key, const QString& windowId,
                              const QString& screenId, FloatAnnounce announce = FloatAnnounce::Active,
                              bool fullscreenHold = false);
