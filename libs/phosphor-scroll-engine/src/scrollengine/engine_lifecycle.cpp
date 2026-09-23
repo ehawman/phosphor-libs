@@ -97,6 +97,9 @@ bool ScrollEngine::insertOpenedWindow(ScrollState* state, const QString& windowI
                 m_windowTracker->placementStore().takeForReopen(engineId(), windowId, appId, currentKey.screenId)) {
             const PhosphorEngine::EngineSlot slot = record->slotFor(engineId());
             if (slot.state == PhosphorEngine::WindowPlacement::stateFloating()) {
+                // A record captured mid-hold before holds were excluded from capture
+                // re-floats once at the output rect; the next close overwrites it.
+                // The float mark and the clamp seed are finishFloatedOpen's now.
                 // The record's SCROLL slot says floating, so this float is
                 // this engine's own. The window is marked floating
                 // unconditionally; only the geometry MOVE onto the recorded

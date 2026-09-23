@@ -1431,10 +1431,10 @@ private:
     bool insertWindow(const QString& windowId, const QString& screenId);
     /// The sizes a tiled window on @p screenId can have, every context (PlacementEngineBase::isManagedSize).
     QList<QSize> managedSizesOnScreen(const QString& screenId) const;
-    // Passive float-state sync after insertWindow() places a window: notify the
-    // daemon it opened floating (matched Float rule / restored saved float), or
-    // clear a stale WTS float when it was placed tiled. Shared by onWindowAdded
-    // and backfillWindows so the two cannot diverge.
+    // Passive float-state sync after insertWindow() places a window FLOATING
+    // (matched Float rule / restored saved float); a tiled placement announces
+    // nothing. Shared by onWindowAdded and backfillWindows so the two cannot
+    // diverge.
     void emitInsertFloatStateSync(const QString& windowId, const QString& screenId);
     /// Add @p windowId to @p state at the position dictated by the
     /// insertion-order setting (End / AfterFocused / AsMaster). Shared by
