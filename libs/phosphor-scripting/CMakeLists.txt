@@ -37,7 +37,7 @@ else()
     set(PHOSPHORSCRIPTING_QT_MIN "6.10.0")
 endif()
 
-# Pinned vendored Luau. To bump: drop the new extern/luau-<ver>.tar.gz in,
+# Pinned vendored Luau. To bump: drop the new phosphor-libs/extern/luau-<ver>.tar.gz in,
 # update both lines, and delete the old tarball.
 set(PHOSPHORSCRIPTING_LUAU_VERSION "0.737")
 set(PHOSPHORSCRIPTING_LUAU_SHA256 "767b872f084518ca9a79b021f83b40e6a051be4c1f91dd712a949417a4e979c6")
@@ -50,7 +50,7 @@ endif()
 
 include(GenerateExportHeader)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core)
+find_package(Qt6 ${PHOSPHORSCRIPTING_QT_MIN} REQUIRED COMPONENTS Core)
 find_package(Threads REQUIRED)
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -14,11 +14,11 @@ namespace PhosphorAnimationShaders {
 /// Phosphor has four distinct shader registries:
 ///
 ///   1. **Animation/transition shaders** — `AnimationShaderRegistry`,
-///      sourced from `data/animations/*/`. Short-lived transitions
+///      sourced from `plasmazones/data/animations/*/`. Short-lived transitions
 ///      driven by a 0..1 timeline (open, close, snap, drag, etc.).
 ///
 ///   2. **Overlay/zone-background shaders** — `PhosphorShaders::ShaderRegistry`,
-///      sourced from `data/overlays/*/`. Long-lived ambient effects with
+///      sourced from `plasmazones/data/overlays/*/`. Long-lived ambient effects with
 ///      access to the rich `BaseUniforms` UBO (`iMouse`, `iDate`,
 ///      `customColors[16]`, audio-spectrum / wallpaper / multipass
 ///      textures, etc.). Daemon-only, because the overlay family has no
@@ -26,11 +26,11 @@ namespace PhosphorAnimationShaders {
 ///      which it stopped being when the compositor grew the surface fold.
 ///
 ///   3. **Surface shaders** — `PhosphorSurfaceShaders::SurfaceShaderRegistry`,
-///      sourced from `data/surface/*/`. Persistent per-window decoration
+///      sourced from `plasmazones/data/surface/*/`. Persistent per-window decoration
 ///      layers. SurfaceShaderContract.h carries that contract.
 ///
 ///   4. **Pointer shaders** — `PhosphorPointerShaders::PointerShaderRegistry`,
-///      sourced from `data/pointer/*/`. Cursor decoration packs,
+///      sourced from `plasmazones/data/pointer/*/`. Cursor decoration packs,
 ///      compositor-only, and the one family with its OWN buffer-pass cap of
 ///      two rather than the shared eight, because its chain runs on every
 ///      frame the pointer is live. `CustomParamsKey.h` is written against
@@ -710,7 +710,7 @@ inline QString colorKey(int slot)
 // on the compositor with a diagnostic log.
 
 // STD140 OFFSET CONTRACT
-// The canonical `data/animations/shared/animation_uniforms.glsl` UBO
+// The canonical `plasmazones/data/animations/shared/animation_uniforms.glsl` UBO
 // declares its fields at the same byte offsets as
 // `PhosphorShaders::BaseUniforms` (the daemon's `binding=0` upload
 // struct). That alignment is what lets a single `effect.frag` source
@@ -725,7 +725,7 @@ inline QString colorKey(int slot)
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time
 // and the canonical GLSL header has to be updated to match. The GLSL side
 // is exercised at build time by
-// `tests/unit/ui/shaders/test_animation_shader_bake.cpp`, which runs every
+// `plasmazones/tests/unit/ui/shaders/test_animation_shader_bake.cpp`, which runs every
 // built-in animation shader through `qsb` (which in turn computes
 // std140 offsets) — a layout drift would surface there as a bake
 // failure.
