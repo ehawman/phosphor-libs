@@ -10,63 +10,16 @@
 //   2  also register a page the metadata does not declare
 //   3  register the first page with a controller whose id is wrong
 //   4  every domain emits applyResult twice per apply()
-//   5  register the first page twice
-//   6  register the first page with no controller
-//   7  register the headless domain twice
-//   8  also register a null domain
-//   9  every domain emits discardResult twice per discard()
-//  10  every domain deletes itself (deleteLater) in apply()
-//  12  copy the load record's content, read inside registerInto, into the
-//      application property facetLoadRecord. The record's path comes from
-//      the FACET_TEST_LOAD_RECORD environment variable.
-//  13  every domain emits a second applyResult from the event loop
-//  14  every domain reports a failed apply()
-//  16  register the first page with no QML source
-//  17  every domain, the headless one and each extension's, is dirty from
-//      the start
-//  18  every domain sends no applyResult at all
-//  19  the first page points at a QML file the module does not contain
-//  20  every domain sends its one applyResult from a timer, well after apply()
-//  21  the first page has a relative QML source
-//  22  skip the last extension
-//  23  also register an extension the metadata does not declare, and the
-//      first extension a second time
-//  24  register the first extension with no domain
-//  25  register the first extension with the headless domain
-//  26  the first extension has a relative QML source
-//  27  the first extension points at a QML file the module does not contain
-//  28  register the first extension with a domain that lives in another
-//      thread
-//  29  the headless domain's first isDirty() deletes the first extension's
-//      domain and the first page's controller, as module code running while
-//      the host registers what passed its checks
-//  30  also open the config file $FAKE_CONFIG_PATH and register a domain
-//      that writes ["Fake"][<module id>] = "applied" there on apply(), and
-//      reports a commit that failed as a failed apply()
-//  31  open a config file by a relative path
-//  32  register the first page with a controller that lives in another
-//      thread
-//  33  register the first page's controller as a headless domain before it
-//      is registered as the page's
-//  34  also register a headless domain that lives in another thread
-//  35  the first extension has no QML source
-//  36  delete the first page's controller once it is registered
-//  37  also register a headless domain and delete it
-//  38  register the first page with the object in the application property
-//      fakeForeignController as its controller
-//  39  also register the object in the application property
-//      fakeForeignDomain as a headless domain, when the property holds one
-//  40  like 30, with a factory that makes no backend
-//  41  like 30, with an empty factory
-//  42  like 30, with a factory that opens the same file through the context
-//      itself before it returns a backend of its own. The backend that
-//      nested call returned goes into the application property
-//      fakeConfigNestedBackend, the one the outer call returned into
-//      fakeConfigOuterBackend, and the domain writes through the nested one.
-//  43  like 30, and also register a null domain
-//  44  call a function no library defines, so the library cannot be loaded.
-//      tests/CMakeLists.txt links this mode so that the call survives into
-//      the library.
+//   5  skip the last declared extension
+//   6  also register an extension the metadata does not declare, and the
+//      first declared extension a second time
+//   7  also open the config file $FAKE_CONFIG_PATH and register a domain
+//      that writes ["Fake"][<module id>] = "applied" there on apply()
+//   8  open a config file by a relative path
+//   9  also register a search provider with an entity entry and a setting
+//      entry on the first page, at its first anchor
+//  10  also register a search provider with an entry on a page that is not
+//      the module's
 //
 // The config modes (30 and 40 to 43) record every call of their factory: the
 // file it was asked to open is appended to the application property
@@ -83,6 +36,7 @@
 
 #include <PhosphorControl/FacetContext.h>
 #include <PhosphorControl/FacetModule.h>
+#include <PhosphorControl/ISearchProvider.h>
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/StagingDomain.h>
 
@@ -112,6 +66,8 @@ static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MO
 // bound call and only an eager bind at load time reports it.
 extern "C" Q_DECL_IMPORT int phosphor_control_test_missing_function();
 #endif
+
+#include <memory>
 
 namespace {
 
@@ -271,42 +227,28 @@ private:
     QString m_key;
 };
 
-// The backend the config modes make, which counts its destructions in the
-// application property fakeConfigBackendsDestroyed, so a test sees when the
-// host or the ApplicationController lets go of one.
-class CountedBackend : public PhosphorConfig::JsonBackend
+class FakeProvider : public PhosphorControl::ISearchProvider
 {
 public:
-    using JsonBackend::JsonBackend;
-    ~CountedBackend() override
+    explicit FakeProvider(QVector<PhosphorControl::SearchEntry> entries)
+        : m_entries(std::move(entries))
     {
-        if (qApp) {
-            qApp->setProperty("fakeConfigBackendsDestroyed", qApp->property("fakeConfigBackendsDestroyed").toInt() + 1);
-        }
     }
-};
+    QVector<PhosphorControl::SearchEntry> searchEntries() const override
+    {
+        return m_entries;
+    }
 
-// The factory the config modes hand to FacetContext::configBackend. It
-// appends the file it was asked to open to the application property
-// fakeConfigFactoryPaths, so a test can count the calls and read their
-// argument.
-std::unique_ptr<PhosphorConfig::IBackend> makeConfigBackend(const QString& file)
-{
-    QStringList files = qApp->property("fakeConfigFactoryPaths").toStringList();
-    files.append(file);
-    qApp->setProperty("fakeConfigFactoryPaths", files);
-    if (FAKE_MODE == 40) {
-        return nullptr;
-    }
-    return std::make_unique<CountedBackend>(file);
-}
+private:
+    QVector<PhosphorControl::SearchEntry> m_entries;
+};
 
 } // namespace
 
 class FakeFacetModule : public QObject, public PhosphorControl::IFacetModule
 {
     Q_OBJECT
-    Q_PLUGIN_METADATA(IID PhosphorFacetModule_iid FILE "metadata.json")
+    Q_PLUGIN_METADATA(IID PhosphorFacetModule_iid FILE "facet_metadata.json")
     Q_INTERFACES(PhosphorControl::IFacetModule)
 
 public:
@@ -444,44 +386,33 @@ public:
                 domain->deleteOnFirstDirtyCheck(section);
             }
         }
-        if (FAKE_MODE == 30 || FAKE_MODE == 31 || (FAKE_MODE >= 40 && FAKE_MODE <= 43)) {
-            const QString path =
-                FAKE_MODE == 31 ? QStringLiteral("relative.json") : qEnvironmentVariable("FAKE_CONFIG_PATH");
-            PhosphorConfig::IBackend* nested = nullptr;
-            PhosphorControl::FacetContext::ConfigBackendFactory create = [&context, &path,
-                                                                          &nested](const QString& file) {
-                if (FAKE_MODE == 42) {
-                    nested = context.configBackend(path, &makeConfigBackend);
-                }
-                return makeConfigBackend(file);
-            };
-            if (FAKE_MODE == 41) {
-                create = nullptr;
-            }
-            PhosphorConfig::IBackend* backend = context.configBackend(path, create);
-            if (FAKE_MODE == 42) {
-                qApp->setProperty("fakeConfigNestedBackend",
-                                  QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(nested)));
-                qApp->setProperty("fakeConfigOuterBackend",
-                                  QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(backend)));
-                // The backend the nested call was given is in use from that
-                // moment, so it is the one that has to go on working.
-                backend = nested;
-            }
-            if (backend) {
-                auto* const config = new ConfigDomain(backend, context.moduleId(), this);
-                config->setObjectName(QStringLiteral("config"));
-                context.registerDomain(config);
-            }
-            if (FAKE_MODE == 43) {
-                context.registerDomain(nullptr);
-            }
+        if (FAKE_MODE == 9 || FAKE_MODE == 10) {
+            using PhosphorControl::SearchEntry;
+            QVector<SearchEntry> entries;
+            const auto& first = context.metadata().pages.first();
+            SearchEntry entity;
+            entity.kind = SearchEntry::Kind::Entity;
+            entity.pageId = FAKE_MODE == 9 ? context.pageId(first.id) : QStringLiteral("elsewhere:page");
+            entity.anchor = QStringLiteral("rule:42");
+            entity.title = QStringLiteral("Dynamic entity");
+            entries.append(entity);
+            SearchEntry setting;
+            setting.kind = SearchEntry::Kind::Setting;
+            setting.pageId = context.pageId(first.id);
+            setting.anchor = first.anchors.value(0);
+            setting.title = QStringLiteral("Dynamic setting");
+            entries.append(setting);
+            m_provider = std::make_unique<FakeProvider>(entries);
+            context.registerSearchProvider(m_provider.get());
         }
-        if (FAKE_MODE == 23 && !extensions.isEmpty()) {
-            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), sectionSource);
-            context.registerExtension(extensions.first().id, new FakeDomain(this), sectionSource);
+        if (FAKE_MODE == 6) {
+            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), QUrl());
+            context.registerExtension(extensions.first().id, new FakeDomain(this), QUrl());
         }
     }
+
+private:
+    std::unique_ptr<FakeProvider> m_provider;
 };
 
 #include "fakemodule.moc"

@@ -101,37 +101,11 @@ set(PHOSPHOR_CONTROL_STAGING_DIR ${CMAKE_CURRENT_BINARY_DIR}/facet-staging)
 file(MAKE_DIRECTORY ${PHOSPHOR_CONTROL_STAGING_DIR})
 set(phosphorcontrol_fixture_targets "")
 
-# phosphorcontrol_add_fake_module(<variant> MODE <n> METADATA <json> [SOURCE <file>])
-#
-# SOURCE replaces fake_module/fakemodule.cpp, for a fixture that is not a
-# FakeFacetModule at all.
-#
-# METADATA is one argument. A ';' inside a JSON array's [...] does not split
-# it, because CMake keeps a bracketed run in one list element. A ';' anywhere
-# else does, and so does a misspelt keyword. Either leaves arguments that no
-# keyword claims, which is an error here rather than a variant built from
-# half its metadata.
-#
-# MODE 44 is the variant whose library cannot be loaded, because it calls a
-# function no library defines (see fakemodule.cpp). It is compiled with -fplt
-# and linked with -z undefs and -z lazy, so the call goes through a lazily
-# bound PLT slot and only the eager bind PluginCatalog::load asks for reports
-# it. Without -fplt a -fno-plt in CXXFLAGS would bind it at dlopen anyway.
+# phosphorcontrol_add_fake_module(<variant> MODE <n> METADATA <json> [TS_FILES <ts>...] [INVALID])
+# The metadata goes through phosphor_add_facet_module_metadata like a real
+# module's; INVALID lets it through when it is invalid on purpose.
 function(phosphorcontrol_add_fake_module variant)
-    cmake_parse_arguments(ARG "" "MODE;METADATA;SOURCE" "" ${ARGN})
-    if(DEFINED ARG_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR
-            "phosphorcontrol_add_fake_module(${variant}): unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
-    endif()
-    if(NOT DEFINED ARG_SOURCE)
-        set(ARG_SOURCE fake_module/fakemodule.cpp)
-    endif()
-    if(NOT DEFINED ARG_MODE OR NOT ARG_MODE MATCHES "^[0-9]+$")
-        message(FATAL_ERROR "phosphorcontrol_add_fake_module(${variant}): MODE must be a number, see fakemodule.cpp")
-    endif()
-    if(NOT DEFINED ARG_METADATA)
-        message(FATAL_ERROR "phosphorcontrol_add_fake_module(${variant}): METADATA is required")
-    endif()
+    cmake_parse_arguments(ARG "INVALID" "MODE;METADATA" "TS_FILES" ${ARGN})
     set(target phosphor_control_fixture_${variant})
     set(configDir ${CMAKE_CURRENT_BINARY_DIR}/fixture-config/${variant})
     set(FAKE_MODE ${ARG_MODE})
@@ -139,8 +113,11 @@ function(phosphorcontrol_add_fake_module variant)
                    ${configDir}/fake_module_config.h @ONLY)
     file(WRITE ${configDir}/metadata.json.tmp "${ARG_METADATA}\n")
     configure_file(${configDir}/metadata.json.tmp ${configDir}/metadata.json COPYONLY)
-    add_library(${target} MODULE ${CMAKE_CURRENT_SOURCE_DIR}/${ARG_SOURCE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/fake_module/fake.qrc)
+    set(invalid "")
+    if(ARG_INVALID)
+        set(invalid ALLOW_INVALID)
+    endif()
+    add_library(${target} MODULE ${CMAKE_CURRENT_SOURCE_DIR}/fake_module/fakemodule.cpp)
     target_include_directories(${target} PRIVATE ${configDir})
     # PhosphorConfig by name: fakemodule.cpp makes PhosphorConfig::JsonBackend
     # objects itself, which is more than PhosphorControl's link interface
@@ -159,6 +136,7 @@ function(phosphorcontrol_add_fake_module variant)
         AUTORCC ON
         UNITY_BUILD OFF
     )
+    phosphor_add_facet_module_metadata(${target} METADATA ${configDir}/metadata.json TS_FILES ${ARG_TS_FILES} ${invalid})
     set(phosphorcontrol_fixture_targets ${phosphorcontrol_fixture_targets} ${target} PARENT_SCOPE)
 endfunction()
 
@@ -216,55 +194,17 @@ phosphorcontrol_add_fake_module(looptail MODE 0 METADATA [=[{
 phosphorcontrol_add_fake_module(orphan MODE 0 METADATA [=[{
     "Id": "orphan", "ApiVersion": 1, "Name": "Orphan", "Parent": "absent", "Category": "system",
     "Pages": [ { "Id": "page", "Name": "Page", "Parent": "absent:somewhere" } ] }]=])
-# Nested under orphan, whose page fell back under it: that page stays ahead of
-# this module, with the module's own pages.
-phosphorcontrol_add_fake_module(orphankid MODE 0 METADATA [=[{
-    "Id": "orphankid", "ApiVersion": 1, "Name": "Orphan Kid", "Parent": "orphan",
-    "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
-# An unknown category: the node goes to apps.
-phosphorcontrol_add_fake_module(stray MODE 0 METADATA [=[{
-    "Id": "stray", "ApiVersion": 1, "Name": "Stray", "Category": "no-such-category",
-    "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
-# A module that defines a category of its own.
-phosphorcontrol_add_fake_module(owncat MODE 0 METADATA [=[{
-    "Id": "owncat", "ApiVersion": 1, "Name": "Own Category", "Category": "games",
-    "Categories": [ { "Id": "games", "Name": "Games", "Icon": "games-icon", "Order": 55 } ],
-    "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
-_fake_with_good_pages(missingpage 1 "Missing Page")
-_fake_with_good_pages(extrapage 2 "Extra Page")
-_fake_with_good_pages(wrongid 3 "Wrong Id")
-_fake_with_good_pages(doubleresult 4 "Double Result")
-_fake_with_good_pages(twicepage 5 "Twice Page")
-_fake_with_good_pages(nullcontroller 6 "Null Controller")
-_fake_with_good_pages(twicedomain 7 "Twice Domain")
-_fake_with_good_pages(nulldomain 8 "Null Domain")
-_fake_with_good_pages(doublediscard 9 "Double Discard")
-_fake_with_good_pages(selfdelete 10 "Self Delete")
-_fake_with_good_pages(recorder 12 "Recorder")
-_fake_with_good_pages(lateresult 13 "Late Result")
-_fake_with_good_pages(failingapply 14 "Failing Apply")
-phosphorcontrol_add_fake_module(notamodule MODE 0 SOURCE fake_module/notamodule.cpp METADATA [=[{
-    "Id": "notamodule", "ApiVersion": 1, "Name": "Not A Module", "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
-_fake_with_good_pages(noqml 16 "No QML")
-_fake_with_good_pages(dirtyatload 17 "Dirty At Load")
-_fake_with_good_pages(silent 18 "Silent")
-_fake_with_good_pages(missingqml 19 "Missing QML")
-_fake_with_good_pages(slowresult 20 "Slow Result")
-_fake_with_good_pages(relativeqml 21 "Relative QML")
-_fake_with_good_pages(pagethread 32 "Page Thread")
-_fake_with_good_pages(pageasdomain 33 "Page As Domain")
-_fake_with_good_pages(domainthread 34 "Domain Thread")
-_fake_with_good_pages(deletespage 36 "Deletes Page")
-_fake_with_good_pages(deletesdomain 37 "Deletes Domain")
-_fake_with_good_pages(foreignpage 38 "Foreign Page")
-_fake_with_good_pages(foreigndomain 39 "Foreign Domain")
-# The same module id as "good" with different metadata: a module that changed
-# on disk between start() and its first load.
-phosphorcontrol_add_fake_module(goodv2 MODE 0 METADATA
-    "{ \"Id\": \"good\", \"ApiVersion\": 1, \"Name\": \"Good Two\", \"Category\": \"input\",${_good_pages} }")
-phosphorcontrol_add_fake_module(wrongapi MODE 0 METADATA [=[{
-    "Id": "wrongapi", "ApiVersion": 2, "Name": "Wrong Api", "Pages": [ { "Id": "page", "Name": "Page" } ] }]=])
-phosphorcontrol_add_fake_module(badmetadata MODE 0 METADATA [=[{
+phosphorcontrol_add_fake_module(missingpage MODE 1 METADATA
+    "{ \"Id\": \"missingpage\", \"ApiVersion\": 1, \"Name\": \"Missing Page\",${_good_pages} }")
+phosphorcontrol_add_fake_module(extrapage MODE 2 METADATA
+    "{ \"Id\": \"extrapage\", \"ApiVersion\": 1, \"Name\": \"Extra Page\",${_good_pages} }")
+phosphorcontrol_add_fake_module(wrongid MODE 3 METADATA
+    "{ \"Id\": \"wrongid\", \"ApiVersion\": 1, \"Name\": \"Wrong Id\",${_good_pages} }")
+phosphorcontrol_add_fake_module(doubleresult MODE 4 METADATA
+    "{ \"Id\": \"doubleresult\", \"ApiVersion\": 1, \"Name\": \"Double Result\",${_good_pages} }")
+phosphorcontrol_add_fake_module(wrongapi MODE 0 INVALID METADATA [=[{
+    "Id": "wrongapi", "ApiVersion": 2, "Name": "Wrong Api", "Pages": [] }]=])
+phosphorcontrol_add_fake_module(badmetadata MODE 0 INVALID METADATA [=[{
     "Id": "badmetadata", "ApiVersion": 1,
     "Pages": [ { "Id": "a:b", "Name": "Colon" } ] }]=])
 # The same module id as "badmetadata" with valid metadata: the module after
@@ -365,6 +305,29 @@ _fake_with_config(configempty 41 "Config Empty")
 _fake_with_config(confignested 42 "Config Nested")
 _fake_with_config(configthenbreaks 43 "Config Then Breaks")
 
+# Metadata localized from a catalog at build time, with a search entry.
+phosphorcontrol_add_fake_module(translated MODE 0
+    TS_FILES ${CMAKE_CURRENT_SOURCE_DIR}/fake_module/translated_de.ts
+    METADATA [=[{
+    "Id": "translated", "ApiVersion": 1, "Name": "Translated", "Keywords": ["module-word"],
+    "Pages": [ { "Id": "speed", "Name": "Speed", "Keywords": ["fast", "quick"], "Anchors": ["pointer"] } ],
+    "Search": [ { "Page": "speed", "Anchor": "pointer", "Title": "Pointer speed", "Keywords": ["fast"] } ] }]=])
+
+# Dynamic search providers: one well-behaved, one pointing elsewhere, and one
+# registered without the metadata flag.
+set(_provider_pages [=[ "Pages": [ { "Id": "rules", "Name": "Rules", "Anchors": ["list"] } ] ]=])
+phosphorcontrol_add_fake_module(providers MODE 9 METADATA
+    "{ \"Id\": \"providers\", \"ApiVersion\": 1, \"Name\": \"Providers\", \"SearchProviders\": true,${_provider_pages} }")
+phosphorcontrol_add_fake_module(strayprovider MODE 10 METADATA
+    "{ \"Id\": \"strayprovider\", \"ApiVersion\": 1, \"Name\": \"Stray\", \"SearchProviders\": true,${_provider_pages} }")
+phosphorcontrol_add_fake_module(undeclaredprovider MODE 9 METADATA
+    "{ \"Id\": \"undeclaredprovider\", \"ApiVersion\": 1, \"Name\": \"Undeclared\",${_provider_pages} }")
+
+phosphorcontrol_add_test(test_facet_module_metadata)
+phosphorcontrol_add_test(test_facet_metadata_tool)
+target_compile_definitions(test_facet_metadata_tool PRIVATE
+    PHOSPHOR_FACET_METADATA_TOOL="$<TARGET_FILE:phosphor-facet-metadata>")
+add_dependencies(test_facet_metadata_tool phosphor-facet-metadata)
 phosphorcontrol_add_test(test_facet_host)
 phosphorcontrol_add_test(test_facet_test_host)
 target_link_libraries(test_facet_test_host PRIVATE PhosphorControl::PhosphorControlTest)

@@ -23,6 +23,7 @@ class IBackend;
 namespace PhosphorControl {
 
 class FacetHost;
+class ISearchProvider;
 class PageController;
 class StagingDomain;
 
@@ -74,6 +75,13 @@ public:
     /// one of the module's page controllers, which join through registerPage,
     /// or an extension's domain), or one that lives in another thread.
     bool registerDomain(StagingDomain* domain);
+
+    /// Register a dynamic search source, for content the metadata cannot
+    /// list (rules, layouts, shaders). It must outlive the module, which is
+    /// never unloaded. Its entries' page ids are this module's pages, or
+    /// pages its extensions are on. Declare `"SearchProviders": true` in the
+    /// metadata, or the module is not loaded for a search.
+    void registerSearchProvider(ISearchProvider* provider);
 
     /// Register the section for the extension @p localExtensionId the
     /// metadata declares: its staging domain and the QML the page's FacetSlot
@@ -169,6 +177,7 @@ private:
     QList<ExtensionRegistration> m_extensions;
     QSet<QString> m_registeredPages;
     QSet<QString> m_registeredExtensions;
+    QList<ISearchProvider*> m_searchProviders;
     QList<QPointer<StagingDomain>> m_domains;
     QStringList m_errors;
 };

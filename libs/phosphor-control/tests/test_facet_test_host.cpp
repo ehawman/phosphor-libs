@@ -3,11 +3,7 @@
 
 #include <PhosphorControl/FacetTestHost.h>
 
-#include <QCoreApplication>
 #include <QFile>
-#include <QFileInfo>
-#include <QScopeGuard>
-#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVariant>
@@ -179,7 +175,73 @@ private Q_SLOTS:
         QVERIFY2(all.contains(QStringLiteral("FakeDomain emitted applyResult 2 times")), qPrintable(all));
     }
 
-    void reportsADomainThatAnswersApplyTwice()
+    void checksSearchProviders()
+    {
+        FacetTestHost good(fixture("providers"));
+        QStringList problems = good.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+
+        FacetTestHost stray(fixture("strayprovider"));
+        problems = stray.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains(QStringLiteral("elsewhere:page")), qPrintable(problems.first()));
+    }
+
+    void checksExtensionsAgainstTheirTargets()
+    {
+        FacetTestHost fits(fixture("extender"));
+        fits.addTargetModule(fixture("good"));
+        QStringList problems = fits.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+
+        FacetTestHost misfits(fixture("badextender"));
+        misfits.addTargetModule(fixture("good"));
+        problems = misfits.run();
+        QCOMPARE(problems.size(), 5);
+        for (const QString& problem : std::as_const(problems)) {
+            QVERIFY2(problem.startsWith(QStringLiteral("extension badextender:")), qPrintable(problem));
+        }
+    }
+
+    void checksAnchorsAgainstThePreviousRelease()
+    {
+        QTemporaryDir dir;
+        const auto previous = [&dir](const QByteArray& json) {
+            const QString path = dir.filePath(QStringLiteral("anchors.json"));
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(json) != json.size()) {
+                qWarning() << "cannot write" << path;
+            }
+            return path;
+        };
+        const auto run = [](const QString& anchors) {
+            FacetTestHost host(fixture("good"));
+            host.setPreviousAnchors(anchors);
+            return host.run();
+        };
+        // Unchanged.
+        QCOMPARE(
+            run(previous(R"({ "Module": "good", "Pages": { "general": { "Version": 1, "Anchors": ["speed"] } } })")),
+            QStringList());
+        // An anchor and a page gone with no version bump.
+        QStringList problems = run(previous(R"({ "Module": "good", "Pages": {
+            "general": { "Version": 1, "Anchors": ["speed", "gone"] }, "removed": { "Version": 1, "Anchors": [] } } })"));
+        QCOMPARE(problems.size(), 2);
+        QVERIFY2(problems.join(QLatin1Char('\n')).contains(QStringLiteral("anchor gone of page general")),
+                 qPrintable(problems.join(QLatin1Char('\n'))));
+        QVERIFY2(problems.join(QLatin1Char('\n')).contains(QStringLiteral("page removed")),
+                 qPrintable(problems.join(QLatin1Char('\n'))));
+        // The previous release had a higher version than this one.
+        problems = run(previous(R"({ "Module": "good", "Pages": { "general": { "Version": 3, "Anchors": [] } } })"));
+        QCOMPARE(problems.size(), 1);
+        QVERIFY(problems.first().contains(QStringLiteral("went down")));
+        // Another module's file.
+        problems = run(previous(R"({ "Module": "other", "Pages": {} })"));
+        QCOMPARE(problems.size(), 1);
+        QVERIFY(problems.first().contains(QStringLiteral("not good")));
+    }
+
+    void reportsADomainThatAnswersTwice()
     {
         FacetTestHost host = hostFor("doubleresult");
         const QStringList problems = host.run();

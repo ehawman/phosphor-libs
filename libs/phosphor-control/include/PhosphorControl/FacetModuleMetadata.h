@@ -93,6 +93,23 @@ struct PHOSPHORCONTROL_EXPORT FacetExtensionMetadata
     int order = 0;
 };
 
+/// A static search target on one of the module's pages: a setting or section
+/// at one of the page's anchors. Facet indexes these from the metadata, so
+/// search finds them before the module loads.
+struct PHOSPHORCONTROL_EXPORT FacetSearchEntryMetadata
+{
+    /// The module's local page id.
+    QString page;
+    /// One of that page's anchors.
+    QString anchor;
+    /// `"Kind": "Section"`; a setting otherwise.
+    bool section = false;
+    QString title;
+    QStringList keywords;
+    /// The row shows only in advanced mode (SearchEntry::advancedOnly).
+    bool advancedOnly = false;
+};
+
 /// The metadata a Facet module embeds with Q_PLUGIN_METADATA:
 ///
 ///     {
@@ -109,22 +126,19 @@ struct PHOSPHORCONTROL_EXPORT FacetExtensionMetadata
 ///       "ExtensionPoints": [{"Page": "effect", "Id": "outline", "Version": 1}],
 ///       "Extensions": [{"Id": "snap-assist", "Target": "placement:snapping/behavior",
 ///                       "Slot": "after:drag-modifier", "TargetVersion": 1,
-///                       "Name": "KWin snap assist", "Keywords": ["assist"], "Order": 10}]
+///                       "Name": "KWin snap assist", "Keywords": ["assist"], "Order": 10}],
+///       "Search": [{"Page": "effect", "Anchor": "blur", "Kind": "Setting", "Title": "Blur",
+///                   "Keywords": ["frost"], "AdvancedOnly": false}],
+///       "SearchProviders": false
 ///     }
 ///
-/// The localizable keys may carry `[<locale>]` variants (`Name[de]`,
-/// `Name[pt_BR]`): `Name`, `Description` and `Keywords` on the module, `Name`
-/// on a category, and `Name` and `Keywords` on a page and on an extension.
-/// The module writes them into its metadata, usually from its translations
-/// when it is built. parse() picks the best one for the locale, following the
-/// locale's UI languages, and skips a variant that is empty or not of the
-/// key's type.
-///
-/// `Visibility` is `Always` (the default), `AdvancedOnly` or `SimpleOnly`.
-/// A module must declare at least one page, even one that only adds sections
-/// to other modules' pages: its own page is where Facet says why it did not
-/// load and offers to load it again. Keys parse() does not know are reported
-/// as warnings, not errors, so metadata written for a newer Facet still loads.
+/// `Name`, `Description`, `Keywords` and a search entry's `Title` may carry
+/// `[<locale>]` variants (`Name[de]`, `Name[pt_BR]`), generated from the
+/// module's translations at build time by phosphor_add_facet_module().
+/// parse() picks the best one for the locale. Anchors match
+/// `[A-Za-z0-9][A-Za-z0-9._-]*`, and a search entry's anchor must be one its
+/// page lists. `SearchProviders` says the module registers dynamic search
+/// providers, so Facet loads it the first time the user searches.
 struct PHOSPHORCONTROL_EXPORT FacetModuleMetadata
 {
     QString id;
@@ -146,6 +160,8 @@ struct PHOSPHORCONTROL_EXPORT FacetModuleMetadata
     QList<FacetPageMetadata> pages;
     QList<FacetExtensionPointMetadata> extensionPoints;
     QList<FacetExtensionMetadata> extensions;
+    QList<FacetSearchEntryMetadata> search;
+    bool searchProviders = false;
 
     /// Parse @p json for @p locale. Every problem is appended to @p errors,
     /// and the metadata is usable only when none was added. Unknown keys are

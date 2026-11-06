@@ -8,6 +8,8 @@
 #include "PhosphorControl/FacetModule.h"
 #include "PhosphorControl/PageController.h"
 #include "PhosphorControl/PageRegistry.h"
+#include "PhosphorControl/SearchController.h"
+#include "PhosphorControl/SearchEntry.h"
 #include "facetplaceholderpage_p.h"
 
 #include <PhosphorConfig/IBackend.h>
@@ -125,6 +127,7 @@ struct FacetHost::Module
     QStringList boundPages;
     /// Its headless domains.
     QList<QPointer<StagingDomain>> domains;
+    QList<ISearchProvider*> searchProviders;
     struct Extension
     {
         QPointer<StagingDomain> domain;
@@ -277,6 +280,15 @@ void FacetHost::setLiveReload(bool enabled)
     m_catalog->setLiveReload(enabled);
 }
 
+void FacetHost::setSearchController(SearchController* search)
+{
+    if (m_started) {
+        qCWarning(lcFacetHost) << "FacetHost: setSearchController() after start() is ignored";
+        return;
+    }
+    m_search = search;
+}
+
 void FacetHost::start()
 {
     if (m_started) {
@@ -389,11 +401,19 @@ void FacetHost::start()
     }
 
     resolveExtensions();
-    if (!m_controller->setExtensionProvider(this, [this](const QString& pageId, const QString& slot) {
-            return extensionsFor(pageId, slot);
-        })) {
-        qCWarning(lcFacetHost) << "FacetHost: another component answers extensionsFor, so no FacetSlot shows this "
-                                  "host's sections";
+    m_controller->setExtensionProvider([this](const QString& pageId, const QString& slot) {
+        return extensionsFor(pageId, slot);
+    });
+    for (const auto& module : std::as_const(m_modules)) {
+        indexModule(*module);
+    }
+    indexExtensions();
+    if (m_search) {
+        connect(m_search.data(), &SearchController::queryChanged, this, [this]() {
+            if (!m_search->query().isEmpty()) {
+                loadSearchProviders();
+            }
+        });
     }
 
     connect(m_catalog.get(), &PhosphorRegistry::PluginCatalog::pluginAdded, this, &FacetHost::onPluginAdded);
@@ -439,13 +459,22 @@ void FacetHost::start()
             Q_EMIT moduleFailed(finding.id, reason);
         }
     }
-}
-
-std::shared_ptr<FacetHost::Module> FacetHost::parseModule(const QString& moduleId)
-{
-    const std::optional<PhosphorRegistry::PluginMetadata> plugin = m_catalog->plugin(moduleId);
-    if (!plugin) {
-        return nullptr;
+    ensureCategoryNode(module->metadata.category);
+    registerPlaceholders(*module);
+    indexModule(*module);
+    const QStringList before = m_extensionsByPage.keys();
+    resolveExtensions();
+    indexExtensions();
+    if (m_searchProvidersLoaded && module->metadata.searchProviders) {
+        QString error;
+        if (!loadModule(moduleId, &error)) {
+            qCWarning(lcFacetHost).noquote()
+                << "FacetHost: module" << moduleId << "has search providers but did not load -" << error;
+        }
+    }
+    QSet<QString> touched(before.cbegin(), before.cend());
+    for (auto it = m_extensionsByPage.cbegin(); it != m_extensionsByPage.cend(); ++it) {
+        touched.insert(it.key());
     }
     auto module = std::make_shared<Module>();
     module->rawMetadata = plugin->metaData;
@@ -1067,10 +1096,32 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
             errors.append(QStringLiteral("did not register extension %1").arg(extension.id));
         }
     }
-    QSet<const PageController*> liveControllers;
-    for (const PageRegistry::Entry& entry : m_controller->registry()->allPagesRef()) {
-        if (entry.controller) {
-            liveControllers.insert(entry.controller.data());
+    module->domains = context.m_domains;
+    module->searchProviders = context.m_searchProviders;
+    if (!context.m_errors.isEmpty()) {
+        const QString reason = context.m_errors.join(QStringLiteral("; "));
+        setFailed(*module, reason);
+        return fail(reason);
+    }
+    module->state = ModuleState::Loaded;
+    module->reason.clear();
+
+    // Its sections join the pages they are added to: dirty mark, reset, and
+    // the pages' FacetSlots. Notified after the walk, since a slot handler
+    // may navigate and so change the extension map.
+    QStringList touched;
+    for (auto it = m_extensionsByPage.cbegin(); it != m_extensionsByPage.cend(); ++it) {
+        for (const auto& extension : it.value()) {
+            if (extension->moduleId != moduleId) {
+                continue;
+            }
+            const auto registered = module->extensions.constFind(extension->localId);
+            if (registered != module->extensions.cend() && registered->domain) {
+                m_controller->attachDomainToPage(registered->domain.data(), it.key());
+                if (!touched.contains(it.key())) {
+                    touched.append(it.key());
+                }
+            }
         }
     }
     for (const auto& page : std::as_const(context.m_pages)) {
@@ -1287,6 +1338,84 @@ void FacetHost::notifyExtendedPages(const QString& moduleId)
     }
     for (const QString& page : std::as_const(touched)) {
         m_controller->notifyExtensionsChanged(page);
+    }
+}
+
+void FacetHost::addSearchProvider(ISearchProvider* provider)
+{
+    if (m_search) {
+        m_search->registerProvider(provider);
+    }
+}
+
+void FacetHost::indexModule(const Module& module)
+{
+    if (!m_search || !module.nodeRegistered) {
+        return;
+    }
+    // The module's own keywords find every one of its pages.
+    for (const FacetPageMetadata& page : module.metadata.pages) {
+        m_search->setPageKeywords(pageId(module.metadata.id, page.id), page.keywords + module.metadata.keywords);
+    }
+    for (const FacetSearchEntryMetadata& item : module.metadata.search) {
+        SearchEntry entry;
+        entry.kind = item.section ? SearchEntry::Kind::Section : SearchEntry::Kind::Setting;
+        entry.pageId = pageId(module.metadata.id, item.page);
+        entry.anchor = item.anchor;
+        entry.title = item.title;
+        entry.keywords = item.keywords;
+        entry.advancedOnly = item.advancedOnly;
+        m_search->addEntry(entry);
+    }
+}
+
+void FacetHost::indexExtensions()
+{
+    if (!m_search) {
+        return;
+    }
+    // An extension is found as a section of the page it is on, at an anchor
+    // that is its scoped id. Extensions only become active, never inactive,
+    // while Facet runs, so each is added once.
+    for (auto it = m_extensionsByPage.cbegin(); it != m_extensionsByPage.cend(); ++it) {
+        for (const auto& active : it.value()) {
+            const QString scoped = pageId(active->moduleId, active->localId);
+            if (m_indexedExtensions.contains(scoped)) {
+                continue;
+            }
+            m_indexedExtensions.insert(scoped);
+            const FacetExtensionMetadata* const declared =
+                m_modules.value(active->moduleId)->metadata.extension(active->localId);
+            SearchEntry entry;
+            entry.kind = SearchEntry::Kind::Section;
+            entry.pageId = it.key();
+            entry.anchor = scoped;
+            entry.title = active->name;
+            entry.keywords = declared ? declared->keywords : QStringList();
+            m_search->addEntry(entry);
+        }
+    }
+}
+
+void FacetHost::loadSearchProviders()
+{
+    if (m_searchProvidersLoaded) {
+        return;
+    }
+    m_searchProvidersLoaded = true;
+    // Collected first: loading a module can add modules to the map.
+    QStringList withProviders;
+    for (auto it = m_modules.cbegin(); it != m_modules.cend(); ++it) {
+        if (it.value()->metadata.searchProviders && it.value()->state == ModuleState::Available) {
+            withProviders.append(it.key());
+        }
+    }
+    for (const QString& moduleId : std::as_const(withProviders)) {
+        QString error;
+        if (!loadModule(moduleId, &error)) {
+            qCWarning(lcFacetHost).noquote()
+                << "FacetHost: module" << moduleId << "has search providers but did not load -" << error;
+        }
     }
 }
 
@@ -1632,6 +1761,12 @@ PhosphorConfig::IBackend* FacetHost::configBackend(const QString& path) const
     const QString key = configFileKey(path);
     const auto existing = m_configBackends->backends.constFind(key);
     return existing != m_configBackends->backends.cend() ? existing->get() : nullptr;
+}
+
+QList<ISearchProvider*> FacetHost::searchProviders(const QString& moduleId) const
+{
+    const std::shared_ptr<Module> module = m_modules.value(moduleId);
+    return module ? module->searchProviders : QList<ISearchProvider*>();
 }
 
 QStringList FacetHost::boundPages(const QString& moduleId) const

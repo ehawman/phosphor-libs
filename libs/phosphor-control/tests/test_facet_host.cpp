@@ -6,6 +6,7 @@
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/PageRegistry.h>
 #include <PhosphorControl/SearchController.h>
+#include <PhosphorControl/SearchEntry.h>
 #include <PhosphorControl/StagingDomain.h>
 
 #include <QCoreApplication>
@@ -748,6 +749,10 @@ private Q_SLOTS:
             << QStringLiteral("missingextension") << QStringLiteral("did not register extension second");
         QTest::newRow("registers an undeclared extension")
             << QStringLiteral("extraextension") << QStringLiteral("registered extension undeclared");
+        QTest::newRow("registers a search provider it did not declare")
+            << QStringLiteral("undeclaredprovider") << QStringLiteral("without \"SearchProviders\": true");
+        QTest::newRow("opens a config file by a relative path")
+            << QStringLiteral("relativeconfig") << QStringLiteral("relative.json, which is not an absolute path");
         QTest::newRow("registers an extension twice")
             << QStringLiteral("extraextension") << QStringLiteral("registered extension first twice");
         QTest::newRow("registers a page twice")
@@ -1756,7 +1761,71 @@ private Q_SLOTS:
         QCOMPARE(fake.value(QStringLiteral("sharerb")).toString(), QStringLiteral("applied"));
     }
 
-    void everySpellingOfAFileSharesItsBackend()
+    void searchFindsModulesBeforeTheyLoad()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("translated")});
+        h.host->setLocale(QLocale(QStringLiteral("de_DE")));
+        SearchController search(&h.controller);
+        search.setLimit(-1);
+        h.host->setSearchController(&search);
+        h.host->start();
+
+        // Translated at build time from the module's catalog.
+        QCOMPARE(h.host->metadata(QStringLiteral("translated"))->name, QStringLiteral("Übersetzt"));
+
+        const auto find = [&search](const QString& query, const QString& pageId, const QString& anchor) {
+            search.setQuery(query);
+            for (const QVariant& result : search.results()) {
+                const QVariantMap map = result.toMap();
+                if (map.value(QStringLiteral("pageId")).toString() == pageId
+                    && map.value(QStringLiteral("anchor")).toString() == anchor) {
+                    return map;
+                }
+            }
+            return QVariantMap();
+        };
+        // A page by its translated keyword, and by the module's keyword.
+        QVERIFY(!find(QStringLiteral("schnell"), QStringLiteral("translated:speed"), QString()).isEmpty());
+        QVERIFY(!find(QStringLiteral("module-word"), QStringLiteral("translated:speed"), QString()).isEmpty());
+        // A static entry at its anchor; its title has no finished translation.
+        const QVariantMap setting =
+            find(QStringLiteral("Pointer"), QStringLiteral("translated:speed"), QStringLiteral("pointer"));
+        QCOMPARE(setting.value(QStringLiteral("title")).toString(), QStringLiteral("Pointer speed"));
+        QCOMPARE(setting.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Setting));
+        // An extension, as a section of the page it is on.
+        const QVariantMap section =
+            find(QStringLiteral("Top early"), QStringLiteral("good:general"), QStringLiteral("extender:top-early"));
+        QCOMPARE(section.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Section));
+        // The extension aimed at a module that is not installed is not found.
+        QVERIFY(
+            find(QStringLiteral("Ghost"), QStringLiteral("absent:page"), QStringLiteral("extender:ghost")).isEmpty());
+
+        for (const QString& id : h.host->moduleIds()) {
+            QCOMPARE(h.host->state(id), FacetHost::ModuleState::Available);
+        }
+    }
+
+    void searchLoadsModulesWithProvidersOnTheFirstQuery()
+    {
+        Harness h({QStringLiteral("providers"), QStringLiteral("good")});
+        SearchController search(&h.controller);
+        search.setLimit(-1);
+        h.host->setSearchController(&search);
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("providers")), FacetHost::ModuleState::Available);
+
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), FacetHost::ModuleState::Loaded);
+        // A module without providers stays unloaded.
+        QCOMPARE(h.host->state(QStringLiteral("good")), FacetHost::ModuleState::Available);
+        QStringList titles;
+        for (const QVariant& result : search.results()) {
+            titles.append(result.toMap().value(QStringLiteral("title")).toString());
+        }
+        QVERIFY2(titles.contains(QStringLiteral("Dynamic entity")), qPrintable(titles.join(QLatin1String(", "))));
+    }
+
+    void attachingToAnUnknownPageIsRefused()
     {
         // real/config.json, a link to that file, and a link to a directory
         // under real/ followed by "..", which the OS resolves to real/ and

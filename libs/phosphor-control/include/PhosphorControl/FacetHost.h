@@ -32,6 +32,8 @@ namespace PhosphorControl {
 class ApplicationController;
 class FacetContext;
 class FacetPlaceholderPage;
+class ISearchProvider;
+class SearchController;
 class PageController;
 class StagingDomain;
 
@@ -171,6 +173,11 @@ public:
     void setLocale(const QLocale& locale);
     /// Turn the catalog's live reload off, for tests. Before start().
     void setLiveReload(bool enabled);
+    /// Index every module's pages, search entries and extensions in
+    /// @p search, which must outlive the host. Set before start(). A module
+    /// whose metadata says `SearchProviders` loads the first time the query
+    /// is not empty, so its dynamic providers join the results.
+    void setSearchController(SearchController* search);
 
     /// Find the modules and build the placeholder sidebar. Call once.
     void start();
@@ -249,6 +256,8 @@ public:
     [[nodiscard]] QList<ModuleExtension> moduleExtensions(const QString& moduleId) const;
     /// The page ids the module of @p moduleId registered while loading.
     [[nodiscard]] QStringList boundPages(const QString& moduleId) const;
+    /// The search providers the module of @p moduleId registered while loading.
+    [[nodiscard]] QList<ISearchProvider*> searchProviders(const QString& moduleId) const;
 
     /// The config backend modules share for the file at @p path, an absolute
     /// path in any spelling of the file (FacetContext::configBackend), or
@@ -285,20 +294,17 @@ private:
         int order = 0;
     };
 
-    std::shared_ptr<Module> parseModule(const QString& moduleId);
-    void mergeCategories(const Module& module);
-    /// Read and place @p moduleId. @p offeredAgain says the host knew it as
-    /// Failed until now, so that coming back Available is announced.
-    void addModule(const QString& moduleId, bool offeredAgain = false);
-    void onPluginAdded(const QString& moduleId);
-    void onPluginRemoved(const QString& moduleId);
-    void placeModules(QList<std::shared_ptr<Module>> modules);
-    bool registerPlaceholder(const QString& id, const QString& parentId, const QString& title, const QString& icon,
-                             const QUrl& qmlSource, bool isCollapsible, const Module* module,
-                             const FacetPageMetadata* page, qsizetype pageSlot = -1);
-    /// The backend modules share for @p path (FacetContext::configBackend),
-    /// created with @p create the first time any module opens the file. Null
-    /// when @p create made none, or the ApplicationController is gone.
+    void addModule(const QString& moduleId);
+    void registerPlaceholders(Module& module);
+    void onNavigation(const QString& pageId);
+    [[nodiscard]] QString owningModule(const QString& pageId) const;
+    bool bindPage(Module& module, const QString& scopedId, PageController* controller, const QUrl& qmlSource);
+    void addDomain(StagingDomain* domain);
+    void addExtension(Module& module, const QString& localId, StagingDomain* domain, const QUrl& qmlSource);
+    void addSearchProvider(ISearchProvider* provider);
+    void indexModule(const Module& module);
+    void indexExtensions();
+    void loadSearchProviders();
     PhosphorConfig::IBackend*
     sharedConfigBackend(const QString& path,
                         const std::function<std::unique_ptr<PhosphorConfig::IBackend>(const QString&)>& create);
@@ -374,6 +380,9 @@ private:
     [[nodiscard]] QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
 
     QPointer<ApplicationController> m_controller;
+    QPointer<SearchController> m_search;
+    QSet<QString> m_indexedExtensions;
+    bool m_searchProvidersLoaded = false;
     std::unique_ptr<PhosphorRegistry::PluginCatalog> m_catalog;
     QString m_sentinelPath;
     /// Where config files are made instead of where they are
