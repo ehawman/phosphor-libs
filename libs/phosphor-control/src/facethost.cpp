@@ -1007,6 +1007,9 @@ bool FacetHost::registerPlaceholder(const QString& id, const QString& parentId, 
             }
             return moduleSortsBefore(*module, *other);
         });
+        m_controller->registerPage(stand, parent, page.name, UnavailablePageUrl, page.icon,
+                                   hasChildren.contains(page.id));
+        registry->setPassesContext(scoped, true);
     }
     if (!m_controller->registry()->registerPage(std::move(entry), slot)) {
         return false;

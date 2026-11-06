@@ -44,31 +44,26 @@ bool PageRegistry::bindPage(const QString& id, PageController* controller, const
         qWarning() << "PageRegistry::bindPage: page" << id << "given a null controller";
         return false;
     }
-    // registerPage takes the entry's id from the controller, so every entry's
-    // controller reports its own page id. Hold bindPage to the same invariant.
-    if (controller->id() != id) {
-        qWarning() << "PageRegistry::bindPage: page" << id << "given a controller whose id is" << controller->id();
+    Entry& entry = m_pages[*index];
+    if (entry.controller.data() == controller) {
+        entry.qmlSource = qmlSource;
+        entry.passesContext = true;
+        Q_EMIT pageBound(id);
+        return true;
+    }
+    const bool usedElsewhere = std::any_of(m_pages.cbegin(), m_pages.cend(), [controller](const Entry& e) {
+        return e.controller.data() == controller;
+    });
+    if (usedElsewhere) {
+        qWarning() << "PageRegistry::bindPage: controller already registered for another page, refusing to bind it to"
+                   << id;
         return false;
     }
-    Entry& entry = m_pages[*index];
-    const bool wasNavigable = !entry.qmlSource.isEmpty();
-    if (entry.controller.data() == controller) {
-        if (entry.qmlSource == qmlSource) {
-            return true;
-        }
-        entry.qmlSource = qmlSource;
-    } else {
-        if (isLiveRegisteredController(controller)) {
-            qWarning() << "PageRegistry::bindPage: controller already registered for another page, refusing to "
-                          "bind it to"
-                       << id;
-            return false;
-        }
-        m_controllerSet.remove(entry.controller.data());
-        m_controllerSet.insert(controller);
-        entry.controller = controller;
-        entry.qmlSource = qmlSource;
-    }
+    m_controllerSet.remove(entry.controller.data());
+    m_controllerSet.insert(controller);
+    entry.controller = controller;
+    entry.qmlSource = qmlSource;
+    entry.passesContext = true;
     Q_EMIT pageBound(id);
     // A page with QML of its own is navigable, and a virtual node is visible
     // only through its descendants, so gaining or losing a qmlSource changes
@@ -77,6 +72,16 @@ bool PageRegistry::bindPage(const QString& id, PageController* controller, const
         Q_EMIT visibleSetChanged();
     }
     return true;
+}
+
+void PageRegistry::setPassesContext(const QString& id, bool passesContext)
+{
+    const auto index = m_indexById.constFind(id);
+    if (index == m_indexById.cend()) {
+        qWarning() << "PageRegistry::setPassesContext: unknown page" << id;
+        return;
+    }
+    m_pages[*index].passesContext = passesContext;
 }
 
 bool PageRegistry::registerPage(Entry entry)
@@ -537,6 +542,7 @@ constexpr QLatin1String QmlSource{"qmlSource"};
 constexpr QLatin1String IsCollapsible{"isCollapsible"};
 constexpr QLatin1String HasDividerAfter{"hasDividerAfter"};
 constexpr QLatin1String HasQmlSource{"hasQmlSource"};
+constexpr QLatin1String PassesContext{"passesContext"};
 } // namespace EntryKeys
 
 } // namespace
@@ -559,6 +565,7 @@ QVariantMap entryToVariant(const PageRegistry::Entry& e)
     m.insert(EntryKeys::IsCollapsible, e.isCollapsible);
     m.insert(EntryKeys::HasDividerAfter, e.hasDividerAfter);
     m.insert(EntryKeys::HasQmlSource, !e.qmlSource.isEmpty());
+    m.insert(EntryKeys::PassesContext, e.passesContext);
     return m;
 }
 } // namespace

@@ -13,23 +13,11 @@ import "LoaderHelpers.js" as PhosphorLoaderHelpers
  * required properties are FacetSlotModel's roles.
  *
  * Shows a caption naming the module the section comes from, then the
- * section's QML. The section is created with `domain` (the extension's
- * staging domain) already set, so it must declare a `domain` property
- * (QtObject, and it may be required) and can read it in
- * Component.onCompleted. It gets `settingsApp` if it declares that. When the
- * module did not load, or the section cannot be shown, a card says so in the
- * section's place, so the rest of the page still works. The host's own reason
- * goes below the card, except for a module turned off after a crash, where
- * the card says it all.
- *
- * The frame is the search anchor FacetHost's results name for the section,
- * `<module>:<extension>` (its extensionId). It registers under that anchor
- * with the nearest ancestor that has registerSearchAnchor(anchorId, item),
- * the call a page's reveal registry takes (PageHost hands that page the
- * pending anchor through its revealAnchor()), and unregisters with
- * unregisterSearchAnchor(anchorId, item) as it goes. A frame with no such
- * ancestor registers nowhere: PageHost's top and bottom slots sit outside the
- * page's scrolling area and are always on screen.
+ * section's QML, created with `domain` (the extension's staging domain) and
+ * `settingsApp` already set: a section's root declares both, and may declare
+ * them required. When the module failed to
+ * load, or the QML does not load, an error card takes the section's place so
+ * the rest of the page still works.
  */
 ColumnLayout {
     id: root
@@ -133,11 +121,17 @@ ColumnLayout {
 
         objectName: "facet-extension-section"
         Layout.fillWidth: true
-        visible: !root.failed && !root._domainGone && sectionLoader.status === Loader.Ready
-        onLoaded: {
-            PhosphorLoaderHelpers.bindItemWidthToLoader(sectionLoader);
-            PhosphorLoaderHelpers.injectIfAssignable(sectionLoader.item, "settingsApp", root.settingsApp);
+        visible: root.errorText.length === 0
+        active: root.extension.error === undefined
+        Component.onCompleted: {
+            if (root.extension.qmlSource !== undefined) {
+                sectionLoader.setSource(root.extension.qmlSource, {
+                    "domain": root.extension.domain,
+                    "settingsApp": root.settingsApp
+                });
+            }
         }
+        onLoaded: PhosphorLoaderHelpers.bindItemWidthToLoader(sectionLoader)
     }
 
     Kirigami.InlineMessage {
