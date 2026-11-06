@@ -10,36 +10,12 @@
 //   2  also register a page the metadata does not declare
 //   3  register the first page with a controller whose id is wrong
 //   4  every domain emits applyResult twice per apply()
-//   5  register the first page twice
-//   6  register the first page with no controller
-//   7  register the headless domain twice
-//   8  also register a null domain
-//   9  every domain emits discardResult twice per discard()
-//  10  every domain deletes itself (deleteLater) in apply()
-//  12  copy the load record's content, read inside registerInto, into the
-//      application property facetLoadRecord. The record's path comes from
-//      the FACET_TEST_LOAD_RECORD environment variable.
-//  13  every domain emits a second applyResult from the event loop
-//  14  every domain reports a failed apply()
-//  16  register the first page with no QML source
-//  17  every domain, the headless one and each extension's, is dirty from
-//      the start
-//  18  every domain sends no applyResult at all
-//  19  the first page points at a QML file the module does not contain
-//  20  every domain sends its one applyResult from a timer, well after apply()
-//  21  the first page has a relative QML source
-//  22  skip the last extension
-//  23  also register an extension the metadata does not declare, and the
-//      first extension a second time
-//  24  register the first extension with no domain
-//  25  register the first extension with the headless domain
-//  26  the first extension has a relative QML source
-//  27  the first extension points at a QML file the module does not contain
-//  28  register the first extension with a domain that lives in another
-//      thread
-//  29  the headless domain's first isDirty() deletes the first extension's
-//      domain and the first page's controller, as module code running while
-//      the host registers what passed its checks
+//   5  skip the last declared extension
+//   6  also register an extension the metadata does not declare, and the
+//      first declared extension a second time
+//   7  also open the config file $FAKE_CONFIG_PATH and register a domain
+//      that writes ["Fake"][<module id>] = "applied" there on apply()
+//   8  open a config file by a relative path
 //
 // Every page and domain has an invokable setDirty(bool), so a test can stage
 // an edit without knowing these classes. A domain's resetToDefaults() clears
@@ -54,8 +30,10 @@
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/StagingDomain.h>
 
-#include <QCoreApplication>
-#include <QFile>
+#include <PhosphorConfig/IBackend.h>
+#include <PhosphorConfig/JsonBackend.h>
+
+#include <QEvent>
 #include <QObject>
 #include <QPointer>
 #include <QThread>
@@ -191,6 +169,28 @@ private:
     mutable QList<QPointer<QObject>> m_victims;
 };
 
+// Writes its module's key into a shared config file on apply().
+class ConfigDomain : public FakeDomain
+{
+public:
+    ConfigDomain(PhosphorConfig::IBackend* backend, QString key, QObject* parent)
+        : FakeDomain(parent)
+        , m_backend(backend)
+        , m_key(std::move(key))
+    {
+    }
+    void apply() override
+    {
+        m_backend->group(QStringLiteral("Fake"))->writeString(m_key, QStringLiteral("applied"));
+        m_backend->commit();
+        FakeDomain::apply();
+    }
+
+private:
+    PhosphorConfig::IBackend* m_backend;
+    QString m_key;
+};
+
 } // namespace
 
 class FakeFacetModule : public QObject, public PhosphorControl::IFacetModule
@@ -291,9 +291,21 @@ public:
                 domain->deleteOnFirstDirtyCheck(section);
             }
         }
-        if (FAKE_MODE == 23 && !extensions.isEmpty()) {
-            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), sectionSource);
-            context.registerExtension(extensions.first().id, new FakeDomain(this), sectionSource);
+        if (FAKE_MODE == 7 || FAKE_MODE == 8) {
+            const QString path =
+                FAKE_MODE == 7 ? qEnvironmentVariable("FAKE_CONFIG_PATH") : QStringLiteral("relative.json");
+            PhosphorConfig::IBackend* const backend = context.configBackend(path, [](const QString& file) {
+                return std::make_unique<PhosphorConfig::JsonBackend>(file);
+            });
+            if (backend) {
+                auto* domain = new ConfigDomain(backend, context.moduleId(), this);
+                domain->setObjectName(QStringLiteral("config"));
+                context.registerDomain(domain);
+            }
+        }
+        if (FAKE_MODE == 6) {
+            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), QUrl());
+            context.registerExtension(extensions.first().id, new FakeDomain(this), QUrl());
         }
     }
 };

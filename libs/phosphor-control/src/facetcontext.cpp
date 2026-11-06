@@ -7,7 +7,9 @@
 #include "PhosphorControl/PageController.h"
 #include "PhosphorControl/StagingDomain.h"
 
-#include <QThread>
+#include <PhosphorConfig/IBackend.h>
+
+#include <QDir>
 
 namespace PhosphorControl {
 
@@ -157,6 +159,19 @@ bool FacetContext::registerExtension(const QString& localExtensionId, StagingDom
     m_extensions.append(ExtensionRegistration{localExtensionId, domain, qmlSource});
     m_registeredExtensions.insert(localExtensionId);
     return true;
+}
+
+PhosphorConfig::IBackend* FacetContext::configBackend(const QString& path, const ConfigBackendFactory& create)
+{
+    if (!QDir::isAbsolutePath(path)) {
+        m_errors.append(QStringLiteral("opened config file %1, which is not an absolute path").arg(path));
+        return nullptr;
+    }
+    PhosphorConfig::IBackend* const backend = m_host->sharedConfigBackend(path, create);
+    if (!backend) {
+        m_errors.append(QStringLiteral("could not open config file %1").arg(path));
+    }
+    return backend;
 }
 
 } // namespace PhosphorControl

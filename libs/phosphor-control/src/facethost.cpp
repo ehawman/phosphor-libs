@@ -10,7 +10,8 @@
 #include "PhosphorControl/PageRegistry.h"
 #include "PhosphorControl/StagingDomain.h"
 
-#include <QCollator>
+#include <PhosphorConfig/IBackend.h>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -184,6 +185,31 @@ private:
     QString m_moduleName;
 };
 
+// The file may not exist yet, so the key is its cleaned absolute path with
+// the directory's symlinks resolved when the directory exists, rather than
+// the file's canonical path.
+QString configFileKey(const QString& path)
+{
+    const QFileInfo info(QDir::cleanPath(path));
+    const QString directory = QFileInfo(info.absolutePath()).canonicalFilePath();
+    return directory.isEmpty() ? info.absoluteFilePath() : directory + QLatin1Char('/') + info.fileName();
+}
+
+QList<FacetCategoryMetadata> baseCategories()
+{
+    const auto name = [](const char* text) {
+        return QCoreApplication::translate("PhosphorControl::FacetHost", text);
+    };
+    return {
+        {QStringLiteral("window-management"), name("Window Management"), QStringLiteral("preferences-system-windows"),
+         10},
+        {QStringLiteral("appearance"), name("Appearance"), QStringLiteral("preferences-desktop-theme-global"), 20},
+        {QStringLiteral("desktop"), name("Desktop"), QStringLiteral("preferences-desktop"), 30},
+        {QStringLiteral("input"), name("Input"), QStringLiteral("preferences-desktop-peripherals"), 40},
+        {QStringLiteral("apps"), name("Apps"), QStringLiteral("preferences-desktop-default-applications"), 50},
+        {QStringLiteral("system"), name("System"), QStringLiteral("preferences-system"), 60},
+    };
+}
 } // namespace
 
 struct FacetHost::Module
@@ -1731,20 +1757,29 @@ QList<StagingDomain*> FacetHost::moduleDomains(const QString& moduleId) const
     return domains;
 }
 
-QList<FacetHost::ModuleExtension> FacetHost::moduleExtensions(const QString& moduleId) const
+PhosphorConfig::IBackend*
+FacetHost::sharedConfigBackend(const QString& path,
+                               const std::function<std::unique_ptr<PhosphorConfig::IBackend>(const QString&)>& create)
 {
-    QList<ModuleExtension> extensions;
-    const std::shared_ptr<Module> module = m_modules.value(moduleId);
-    if (!module) {
-        return extensions;
+    const QString key = configFileKey(path);
+    const auto existing = m_configBackends.constFind(key);
+    if (existing != m_configBackends.cend()) {
+        return existing->get();
     }
-    for (const FacetExtensionMetadata& declared : module->metadata.extensions) {
-        const auto registered = module->extensions.constFind(declared.id);
-        if (registered != module->extensions.cend()) {
-            extensions.append(ModuleExtension{declared.id, registered->qmlSource, registered->domain.data()});
-        }
+    std::unique_ptr<PhosphorConfig::IBackend> created = create ? create(key) : nullptr;
+    if (!created) {
+        return nullptr;
     }
-    return extensions;
+    PhosphorConfig::IBackend* const backend = created.get();
+    m_configBackends.insert(key, std::shared_ptr<PhosphorConfig::IBackend>(std::move(created)));
+    return backend;
+}
+
+PhosphorConfig::IBackend* FacetHost::configBackend(const QString& path) const
+{
+    const QString key = configFileKey(path);
+    const auto existing = m_configBackends.constFind(key);
+    return existing != m_configBackends.cend() ? existing->get() : nullptr;
 }
 
 QStringList FacetHost::boundPages(const QString& moduleId) const

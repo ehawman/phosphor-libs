@@ -292,6 +292,13 @@ _fake_with_two_extensions(extensionmissingqml 27 "Extension Missing QML")
 _fake_with_two_extensions(extensionthread 28 "Extension Thread")
 _fake_with_two_extensions(deletesduringload 29 "Deletes During Load")
 
+# Two modules writing one config file, and one opening it by a relative path.
+phosphorcontrol_add_fake_module(sharera MODE 7 METADATA [=[{ "Id": "sharera", "ApiVersion": 1, "Name": "Sharer A" }]=])
+phosphorcontrol_add_fake_module(sharerb MODE 7 METADATA [=[{ "Id": "sharerb", "ApiVersion": 1, "Name": "Sharer B" }]=])
+phosphorcontrol_add_fake_module(relativeconfig MODE 8 METADATA
+    [=[{ "Id": "relativeconfig", "ApiVersion": 1, "Name": "Relative Config" }]=])
+
+phosphorcontrol_add_test(test_facet_module_metadata)
 phosphorcontrol_add_test(test_facet_host)
 phosphorcontrol_add_test(test_facet_test_host)
 target_link_libraries(test_facet_test_host PRIVATE PhosphorControl::PhosphorControlTest)

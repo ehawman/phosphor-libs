@@ -24,6 +24,10 @@
 #include <memory>
 #include <optional>
 
+namespace PhosphorConfig {
+class IBackend;
+}
+
 namespace PhosphorControl {
 
 class ApplicationController;
@@ -205,6 +209,10 @@ public:
     /// The page ids the module of @p moduleId registered while loading.
     [[nodiscard]] QStringList boundPages(const QString& moduleId) const;
 
+    /// The config backend modules share for the file at @p path, or null
+    /// when no module opened it (FacetContext::configBackend).
+    [[nodiscard]] PhosphorConfig::IBackend* configBackend(const QString& path) const;
+
 Q_SIGNALS:
     void moduleLoaded(const QString& moduleId);
     void moduleFailed(const QString& moduleId, const QString& reason);
@@ -231,12 +239,18 @@ private:
     std::shared_ptr<Module> parseModule(const QString& moduleId);
     void mergeCategories(const Module& module);
     void addModule(const QString& moduleId);
-    void onPluginAdded(const QString& moduleId);
-    void onPluginRemoved(const QString& moduleId);
-    void placeModules(QList<std::shared_ptr<Module>> modules);
-    bool registerPlaceholder(const QString& id, const QString& parentId, const QString& title, const QString& icon,
-                             const QUrl& qmlSource, bool isCollapsible, const Module* module,
-                             const FacetPageMetadata* page, qsizetype pageSlot = -1);
+    void registerPlaceholders(Module& module);
+    void onNavigation(const QString& pageId);
+    [[nodiscard]] QString owningModule(const QString& pageId) const;
+    bool bindPage(Module& module, const QString& scopedId, PageController* controller, const QUrl& qmlSource);
+    void addDomain(StagingDomain* domain);
+    void addExtension(Module& module, const QString& localId, StagingDomain* domain, const QUrl& qmlSource);
+    PhosphorConfig::IBackend*
+    sharedConfigBackend(const QString& path,
+                        const std::function<std::unique_ptr<PhosphorConfig::IBackend>(const QString&)>& create);
+    void resolveExtensions();
+    [[nodiscard]] QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
+    PageController* placeholder(const QString& id);
     void ensureCategoryNode(const QString& categoryId);
     [[nodiscard]] qsizetype siblingSlot(const QString& parentId,
                                         const std::function<bool(const QString& siblingId)>& sortsAfter) const;
@@ -315,6 +329,9 @@ private:
     QHash<QString, QList<ActiveExtension>> m_extensionsByPage;
     QList<RefusedExtension> m_refusedExtensions;
     QSet<QString> m_warnedExtensions;
+    // Shared, not unique: QHash values must be copyable. Each backend writes
+    // its unsaved changes when it is destroyed.
+    QHash<QString, std::shared_ptr<PhosphorConfig::IBackend>> m_configBackends;
 };
 
 } // namespace PhosphorControl
