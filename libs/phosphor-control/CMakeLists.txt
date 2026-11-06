@@ -179,7 +179,8 @@ set(phosphorcontrol_SRCS
     src/facetmodulemetadata.cpp
     src/facetcontext.cpp
     src/facethost.cpp
-    src/facetslotmodel.cpp
+    src/facetplaceholderpage_p.h
+    src/facettesthost.cpp
 )
 
 # NOTE: three near-identical targets (PhosphorControl C++ lib +
@@ -369,7 +370,7 @@ set(phosphorcontrol_qml_FILES
     qml/AboutPageShell.qml
     qml/FacetSlot.qml
     qml/FacetExtensionFrame.qml
-    qml/FacetModulePage.qml
+    qml/FacetUnavailablePage.qml
 )
 
 # JS helpers shared by the QML chrome, which imports them by relative

@@ -370,16 +370,12 @@ phosphorcontrol_add_test(test_facet_test_host)
 target_link_libraries(test_facet_test_host PRIVATE PhosphorControl::PhosphorControlTest)
 
 # FacetSlot and FacetExtensionFrame, through the static org.phosphor.control
-# module the in-tree apps link. They import org.kde.kirigami, so the test
-# needs Kirigami's QML module at run time and is left out without it.
-find_package(KF6Kirigami QUIET)
-if(KF6Kirigami_FOUND)
-    phosphorcontrol_add_test(test_facet_slot)
-    target_link_libraries(test_facet_slot PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin
-                                                  Qt6::Quick)
-else()
-    message(STATUS "phosphor-control: KF6 Kirigami not found, so test_facet_slot is not built")
-endif()
+# module the in-tree apps link.
+phosphorcontrol_add_test(test_facet_slot)
+target_link_libraries(test_facet_slot PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin Qt6::Quick)
+phosphorcontrol_add_test(test_page_host)
+target_link_libraries(test_page_host PRIVATE
+    PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
 foreach(test test_facet_host test_facet_test_host)
     target_compile_definitions(${test} PRIVATE
         PHOSPHOR_CONTROL_FIXTURE_DIR="${PHOSPHOR_CONTROL_FIXTURE_DIR}"
