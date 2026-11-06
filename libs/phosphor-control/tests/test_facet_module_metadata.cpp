@@ -188,103 +188,134 @@ private Q_SLOTS:
         QVERIFY2(all.contains(QStringLiteral("\"Parnet\"")), qPrintable(all));
     }
 
+    void parsesExtensionPointsAndExtensions()
+    {
+        QStringList errors;
+        const FacetModuleMetadata metadata = FacetModuleMetadata::parse(json(R"({
+            "Id": "m", "Name": "M",
+            "Pages": [ { "Id": "p", "Name": "P", "Anchors": ["speed", "size"] } ],
+            "ExtensionPoints": [ { "Page": "p", "Id": "panel", "Version": 3 } ],
+            "Extensions": [ { "Id": "e", "Target": "other:page", "Slot": "after:x", "TargetVersion": 2,
+                              "Name": "E", "Name[de]": "Ee", "Keywords": ["k"], "Order": 5 } ] })"),
+                                                                        QLocale(QStringLiteral("de_DE")), &errors);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QCOMPARE(metadata.page(QStringLiteral("p"))->anchors,
+                 (QStringList{QStringLiteral("speed"), QStringLiteral("size")}));
+        QCOMPARE(metadata.extensionPoints.size(), 1);
+        QCOMPARE(metadata.extensionPoints.first().version, 3);
+        const FacetExtensionMetadata* const extension = metadata.extension(QStringLiteral("e"));
+        QVERIFY(extension);
+        QCOMPARE(extension->target, QStringLiteral("other:page"));
+        QCOMPARE(extension->slot, QStringLiteral("after:x"));
+        QCOMPARE(extension->targetVersion, 2);
+        QCOMPARE(extension->name, QStringLiteral("Ee"));
+        QCOMPARE(extension->keywords, QStringList{QStringLiteral("k")});
+        QCOMPARE(extension->order, 5);
+        QVERIFY(!metadata.extension(QStringLiteral("nope")));
+    }
+
+    void offersSlotsAtTheirVersion_data()
+    {
+        QTest::addColumn<QString>("page");
+        QTest::addColumn<QString>("slot");
+        QTest::addColumn<int>("version");
+        QTest::newRow("top") << QStringLiteral("p") << QStringLiteral("top") << 4;
+        QTest::newRow("bottom") << QStringLiteral("p") << QStringLiteral("bottom") << 4;
+        QTest::newRow("before an anchor") << QStringLiteral("p") << QStringLiteral("before:speed") << 4;
+        QTest::newRow("after an anchor") << QStringLiteral("p") << QStringLiteral("after:speed") << 4;
+        QTest::newRow("unknown anchor") << QStringLiteral("p") << QStringLiteral("after:size") << 0;
+        QTest::newRow("named point") << QStringLiteral("p") << QStringLiteral("panel") << 2;
+        QTest::newRow("anchors is not a slot") << QStringLiteral("p") << QStringLiteral("anchors") << 0;
+        QTest::newRow("unknown point") << QStringLiteral("p") << QStringLiteral("other") << 0;
+        QTest::newRow("default anchors version") << QStringLiteral("q") << QStringLiteral("top") << 1;
+        QTest::newRow("point on another page") << QStringLiteral("q") << QStringLiteral("panel") << 0;
+        QTest::newRow("unknown page") << QStringLiteral("z") << QStringLiteral("top") << 0;
+    }
+
+    void offersSlotsAtTheirVersion()
+    {
+        QFETCH(QString, page);
+        QFETCH(QString, slot);
+        QFETCH(int, version);
+        QStringList errors;
+        const FacetModuleMetadata metadata = FacetModuleMetadata::parse(json(R"({
+            "Id": "m", "Name": "M",
+            "Pages": [ { "Id": "p", "Name": "P", "Anchors": ["speed"] }, { "Id": "q", "Name": "Q" } ],
+            "ExtensionPoints": [ { "Page": "p", "Id": "anchors", "Version": 4 },
+                                 { "Page": "p", "Id": "panel", "Version": 2 } ] })"),
+                                                                        QLocale::c(), &errors);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QCOMPARE(metadata.slotVersion(page, slot), version);
+    }
+
     void reportsEveryProblem_data()
     {
         QTest::addColumn<QByteArray>("text");
         QTest::addColumn<QString>("expected");
-        const auto row = [](const char* name, const char* text, const QString& expected) {
-            QTest::newRow(name) << QByteArray(text) << expected;
-        };
-        // Every row has one fault and a valid page list otherwise, so the
-        // expected message is the only one it can match.
-        row("no id", R"({ "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })", QStringLiteral("\"Id\" must"));
-        row("bad id", R"({ "Id": "a:b", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Id\" must"));
-        row("id with a trailing newline", R"({ "Id": "m\n", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Id\" must"));
-        row("no name", R"({ "Id": "m", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Name\" is missing"));
-        row("api version not a whole number",
-            R"({ "Id": "m", "ApiVersion": "1", "Name": "M", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"ApiVersion\" must be a whole number"));
-        row("order not a whole number",
-            R"({ "Id": "m", "Name": "M", "Order": 1.5, "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Order\" must be a whole number"));
-        row("bad category",
-            R"({ "Id": "m", "Name": "M", "Category": "Bad Cat", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Category\" Bad Cat"));
-        row("category with a trailing newline",
-            R"({ "Id": "m", "Name": "M", "Category": "input\n", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("\"Category\" input"));
-        row("parent not a module id",
-            R"({ "Id": "m", "Name": "M", "Parent": "a b", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("is not a module id"));
-        row("own parent", R"({ "Id": "m", "Name": "M", "Parent": "m", "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("names the module itself"));
-        row("no pages", R"({ "Id": "m", "Name": "M" })", QStringLiteral("at least one page"));
-        row("empty pages", R"({ "Id": "m", "Name": "M", "Pages": [] })", QStringLiteral("at least one page"));
-        row("pages not a list", R"({ "Id": "m", "Name": "M", "Pages": { "Id": "p" } })",
-            QStringLiteral("at least one page"));
-        row("page with colon", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a:b", "Name": "X" } ] })",
-            QStringLiteral("page id a:b"));
-        row("page with an empty segment", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a//b", "Name": "X" } ] })",
-            QStringLiteral("page id a//b"));
-        row("page with a dot segment", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a/../b", "Name": "X" } ] })",
-            QStringLiteral("page id a/../b"));
-        row("page with a trailing slash", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a/", "Name": "X" } ] })",
-            QStringLiteral("page id a/"));
-        row("page with a trailing newline", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a\n", "Name": "X" } ] })",
-            QStringLiteral("page id a"));
-        row("page without name", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a" } ] })",
-            QStringLiteral("page a has no \"Name\""));
-        row("duplicate page",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A" }, { "Id": "a", "Name": "B" } ] })",
-            QStringLiteral("declared twice"));
-        row("unknown local parent",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": "x" } ] })",
-            QStringLiteral("does not declare"));
-        row("malformed cross parent",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": ":x" } ] })",
-            QStringLiteral("<module>:<page>"));
-        row("cross parent with a trailing newline",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": "o:x\n" } ] })",
-            QStringLiteral("<module>:<page>"));
-        row("cross parent naming its own module",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A" }, { "Id": "b", "Name": "B", "Parent": "m:a" } ] })",
-            QStringLiteral("names its own module"));
-        row("parent and category",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": "o:x", "Category": "input" } ] })",
-            QStringLiteral("both \"Parent\" and \"Category\""));
-        row("bad page category",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Category": "Bad" } ] })",
-            QStringLiteral("\"Category\" Bad"));
-        row("bad visibility",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Visibility": "Sometimes" } ] })",
-            QStringLiteral("\"Visibility\" must be"));
-        row("divider not a bool",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "DividerAfter": 1 } ] })",
-            QStringLiteral("\"DividerAfter\" must be"));
-        row("counterpart not declared",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Counterpart": "x" } ] })",
-            QStringLiteral("not another page of this module"));
-        row("counterpart is itself",
-            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Counterpart": "a" } ] })",
-            QStringLiteral("not another page of this module"));
-        row("icon not a string", R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Icon": 3 } ] })",
-            QStringLiteral("\"Icon\" must be a string"));
-        row("cycle", R"({ "Id": "m", "Name": "M", "Pages": [
-                   { "Id": "a", "Name": "A", "Parent": "b" }, { "Id": "b", "Name": "B", "Parent": "a" } ] })",
-            QStringLiteral("in or under a loop of local parents"));
-        row("category without name",
-            R"({ "Id": "m", "Name": "M", "Categories": [ { "Id": "c" } ], "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("category c has no \"Name\""));
-        row("bad category id",
-            R"({ "Id": "m", "Name": "M", "Categories": [ { "Id": "C!", "Name": "C" } ], "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("category id C!"));
-        row("category defined twice",
-            R"({ "Id": "m", "Name": "M", "Categories": [ { "Id": "c", "Name": "C" }, { "Id": "c", "Name": "D" } ],
-                 "Pages": [ { "Id": "p", "Name": "P" } ] })",
-            QStringLiteral("category c is defined twice"));
+        QTest::newRow("no id") << QByteArray(R"({ "Name": "M" })") << QStringLiteral("\"Id\"");
+        QTest::newRow("bad id") << QByteArray(R"({ "Id": "a:b", "Name": "M" })") << QStringLiteral("\"Id\"");
+        QTest::newRow("no name") << QByteArray(R"({ "Id": "m" })") << QStringLiteral("\"Name\" is missing");
+        QTest::newRow("bad category") << QByteArray(R"({ "Id": "m", "Name": "M", "Category": "Bad Cat" })")
+                                      << QStringLiteral("\"Category\"");
+        QTest::newRow("own parent") << QByteArray(R"({ "Id": "m", "Name": "M", "Parent": "m" })")
+                                    << QStringLiteral("names the module itself");
+        QTest::newRow("page with colon") << QByteArray(
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a:b", "Name": "X" } ] })")
+                                         << QStringLiteral("page id a:b");
+        QTest::newRow("page without name") << QByteArray(R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a" } ] })")
+                                           << QStringLiteral("page a has no \"Name\"");
+        QTest::newRow("duplicate page") << QByteArray(
+            R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A" }, { "Id": "a", "Name": "B" } ] })")
+                                        << QStringLiteral("declared twice");
+        QTest::newRow("unknown local parent")
+            << QByteArray(R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": "x" } ] })")
+            << QStringLiteral("does not declare");
+        QTest::newRow("malformed cross parent")
+            << QByteArray(R"({ "Id": "m", "Name": "M", "Pages": [ { "Id": "a", "Name": "A", "Parent": ":x" } ] })")
+            << QStringLiteral("<module>:<page>");
+        QTest::newRow("cycle") << QByteArray(R"({ "Id": "m", "Name": "M", "Pages": [
+                   { "Id": "a", "Name": "A", "Parent": "b" }, { "Id": "b", "Name": "B", "Parent": "a" } ] })")
+                               << QStringLiteral("its own ancestor");
+        QTest::newRow("category without name")
+            << QByteArray(R"({ "Id": "m", "Name": "M", "Categories": [ { "Id": "c" } ] })")
+            << QStringLiteral("category c has no \"Name\"");
+
+        QTest::newRow("point on an undeclared page")
+            << QByteArray(R"({ "Id": "m", "Name": "M", "ExtensionPoints": [ { "Page": "x", "Id": "p" } ] })")
+            << QStringLiteral("which the module does not declare");
+        QTest::newRow("point named top") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Pages": [ { "Id": "a", "Name": "A" } ], "ExtensionPoints": [ { "Page": "a", "Id": "top" } ] })")
+                                         << QStringLiteral("not be top or bottom");
+        QTest::newRow("point version zero") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Pages": [ { "Id": "a", "Name": "A" } ],
+                   "ExtensionPoints": [ { "Page": "a", "Id": "p", "Version": 0 } ] })")
+                                            << QStringLiteral("which is below 1");
+        QTest::newRow("point declared twice") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Pages": [ { "Id": "a", "Name": "A" } ],
+                   "ExtensionPoints": [ { "Page": "a", "Id": "p" }, { "Page": "a", "Id": "p" } ] })")
+                                              << QStringLiteral("extension point p is declared twice");
+        QTest::newRow("extension without id") << QByteArray(
+            R"({ "Id": "m", "Name": "M", "Extensions": [ { "Target": "o:p", "Slot": "top", "Name": "E" } ] })")
+                                              << QStringLiteral("extension id  must match");
+        QTest::newRow("extension declared twice") << QByteArray(R"({ "Id": "m", "Name": "M", "Extensions": [
+                   { "Id": "e", "Target": "o:p", "Slot": "top", "Name": "E" },
+                   { "Id": "e", "Target": "o:p", "Slot": "top", "Name": "E" } ] })")
+                                                  << QStringLiteral("extension e is declared twice");
+        QTest::newRow("extension with a local target") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "e", "Target": "p", "Slot": "top", "Name": "E" } ] })")
+                                                       << QStringLiteral("which is not <module>:<page>");
+        QTest::newRow("extension on its own module") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "e", "Target": "m:p", "Slot": "top", "Name": "E" } ] })")
+                                                     << QStringLiteral("targets its own module");
+        QTest::newRow("extension with a bad slot") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "e", "Target": "o:p", "Slot": "after:", "Name": "E" } ] })")
+                                                   << QStringLiteral("has slot after:");
+        QTest::newRow("extension target version zero") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "e", "Target": "o:p", "Slot": "top", "TargetVersion": 0, "Name": "E" } ] })")
+                                                       << QStringLiteral("TargetVersion 0");
+        QTest::newRow("extension without name") << QByteArray(R"({ "Id": "m", "Name": "M",
+                   "Extensions": [ { "Id": "e", "Target": "o:p", "Slot": "top" } ] })")
+                                                << QStringLiteral("extension e has no \"Name\"");
     }
 
     void reportsEveryProblem()

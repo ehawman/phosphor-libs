@@ -3,34 +3,19 @@
 
 // One source for every Facet test module. tests/CMakeLists.txt builds it once
 // per variant with its own fake_module_config.h and metadata.json, so the
-// variants differ only in their metadata and in FAKE_MODE. "Pages" below means
-// context.metadata().pages, which is parents-first, not declaration order.
-//   0  register every page and one headless domain
-//   1  skip the last page
+// variants differ only in their metadata and in FAKE_MODE:
+//   0  register every declared page and extension, and one headless domain
+//   1  skip the last declared page
 //   2  also register a page the metadata does not declare
 //   3  register the first page with a controller whose id is wrong
 //   4  every domain emits applyResult twice per apply()
-//   5  register the first page twice
-//   6  register the first page with no controller
-//   7  register the headless domain twice
-//   8  also register a null domain
-//   9  every domain emits discardResult twice per discard()
-//  10  every domain deletes itself (deleteLater) in apply()
-//  12  copy the load record's content, read inside registerInto, into the
-//      application property facetLoadRecord. The record's path comes from
-//      the FACET_TEST_LOAD_RECORD environment variable.
-//  13  every domain emits a second applyResult from the event loop
-//  14  every domain reports a failed apply()
-//  16  register the first page with no QML source
-//  17  the headless domain is dirty from the start
-//  18  every domain sends no applyResult at all
-//  19  the first page points at a QML file the module does not contain
-//  20  every domain sends its one applyResult from a timer, well after apply()
-//  21  the first page has a relative QML source
+//   5  skip the last declared extension
+//   6  also register an extension the metadata does not declare, and the
+//      first declared extension a second time
 //
-// Every page and domain has an invokable setDirty(bool), so a test can stage
-// an edit without knowing these classes. Every page shows qrc:/fake/Page.qml,
-// which fake.qrc compiles into the module.
+// A domain that is not a page is dirty while its dynamic property
+// "fakeDirty" is true, so a test can dirty an extension's section with
+// setProperty() without linking this file.
 
 #include "fake_module_config.h"
 
@@ -39,8 +24,7 @@
 #include <PhosphorControl/PageController.h>
 #include <PhosphorControl/StagingDomain.h>
 
-#include <QCoreApplication>
-#include <QFile>
+#include <QEvent>
 #include <QObject>
 #include <QTimer>
 #include <QUrl>
@@ -133,28 +117,35 @@ public:
     }
     bool isDirty() const override
     {
-        return m_dirty;
-    }
-    Q_INVOKABLE void setDirty(bool dirty)
-    {
-        if (m_dirty != dirty) {
-            m_dirty = dirty;
-            Q_EMIT dirtyChanged();
-        }
+        return property("fakeDirty").toBool();
     }
     void apply() override
     {
-        setDirty(false);
+        setProperty("fakeDirty", false);
         emitApply(this);
     }
     void discard() override
     {
-        setDirty(false);
-        emitDiscard(this);
+        setProperty("fakeDirty", false);
+        Q_EMIT discardResult(true, QString());
+    }
+    void resetToDefaults() override
+    {
+        setProperty("fakeDirty", false);
+    }
+
+protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::DynamicPropertyChange && isDirty() != m_wasDirty) {
+            m_wasDirty = isDirty();
+            Q_EMIT dirtyChanged();
+        }
+        return StagingDomain::event(event);
     }
 
 private:
-    bool m_dirty = false;
+    bool m_wasDirty = false;
 };
 
 } // namespace
@@ -210,6 +201,23 @@ public:
         }
         if (FAKE_MODE == 8) {
             context.registerDomain(nullptr);
+        }
+        context.registerDomain(new FakeDomain(this));
+
+        const auto& extensions = context.metadata().extensions;
+        for (qsizetype i = 0; i < extensions.size(); ++i) {
+            if (FAKE_MODE == 5 && i == extensions.size() - 1) {
+                continue;
+            }
+            const QString local = extensions.at(i).id;
+            auto* domain = new FakeDomain(this);
+            domain->setObjectName(local);
+            context.registerExtension(local, domain,
+                                      QUrl(QStringLiteral("qrc:/fake/extension/") + local + QStringLiteral(".qml")));
+        }
+        if (FAKE_MODE == 6) {
+            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), QUrl());
+            context.registerExtension(extensions.first().id, new FakeDomain(this), QUrl());
         }
     }
 };

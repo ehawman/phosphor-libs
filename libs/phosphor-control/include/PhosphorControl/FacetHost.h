@@ -18,6 +18,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
 
 #include <functional>
 #include <memory>
@@ -59,11 +60,16 @@ class StagingDomain;
 /// `@` nor `:`. A module whose id is already the id of one of the host
 /// application's own pages fails instead of being placed.
 ///
-/// A crash while a module loads is remembered. The module's id is written to
-/// the load record (setSentinelPath) before its library is loaded, and
-/// removed once its registerInto has returned. A load record left behind at
-/// the next start disables that module (DisabledAfterCrash), and it stays
-/// disabled across starts until retryModule().
+/// Extensions: a module's metadata can add sections to another module's
+/// page. start() resolves each against its target page's slots and their
+/// versions, and lists the ones that do not fit in refusedExtensions(). An
+/// extension aimed at a module that is not installed is skipped quietly.
+/// Opening a page also loads every module that extends it, and the host
+/// answers ApplicationController::extensionsFor() for the page's FacetSlots.
+///
+/// A crash while a module loads is remembered: the module's id is written to a
+/// sentinel file before registerInto and removed after. A sentinel left at the
+/// next start marks that module DisabledAfterCrash until retryModule().
 ///
 /// GUI thread only. The ApplicationController must outlive the host.
 class PHOSPHORCONTROL_EXPORT FacetHost : public QObject
@@ -150,7 +156,24 @@ public:
     [[nodiscard]] std::optional<FacetModuleMetadata> metadata(const QString& moduleId) const;
     /// Module files the catalog refused, with the reason.
     [[nodiscard]] QList<PhosphorRegistry::RefusedPlugin> refusedModules() const;
-    /// The headless domains @p moduleId registered while loading.
+
+    /// An extension that will not be shown, and why: its target page does not
+    /// exist, has no such slot, or offers the slot at another version. An
+    /// extension whose target module is not installed is not refused, only
+    /// inactive.
+    struct RefusedExtension
+    {
+        /// `<module>:<extension>`.
+        QString id;
+        QString reason;
+    };
+    [[nodiscard]] QList<RefusedExtension> refusedExtensions() const;
+    /// The scoped ids of the extensions that will be shown on @p pageId, in
+    /// slot order.
+    [[nodiscard]] QStringList extensionsOn(const QString& pageId) const;
+
+    /// The domains @p moduleId registered while loading: headless ones and its
+    /// extensions'.
     [[nodiscard]] QList<StagingDomain*> moduleDomains(const QString& moduleId) const;
     /// The page ids the module of @p moduleId registered while loading.
     [[nodiscard]] QStringList boundPages(const QString& moduleId) const;
@@ -183,13 +206,17 @@ private:
     [[nodiscard]] bool categorySortsBefore(const FacetCategoryMetadata& a, const FacetCategoryMetadata& b) const;
     void onNavigation(const QString& pageId);
     [[nodiscard]] QString owningModule(const QString& pageId) const;
-    void transition(Module& module, ModuleState state, const QString& reason, bool retryable = true);
-    void disableAfterCrash(Module& module);
-    [[nodiscard]] LoadRecord readLoadRecord() const;
-    bool writeLoadRecord(const LoadRecord& record) const;
-    bool recordLoading(const QString& moduleId);
-    void clearLoading();
-    bool persistDisabled();
+    bool bindPage(Module& module, const QString& scopedId, PageController* controller, const QUrl& qmlSource);
+    void addDomain(StagingDomain* domain);
+    void addExtension(Module& module, const QString& localId, StagingDomain* domain, const QUrl& qmlSource);
+    void resolveExtensions();
+    [[nodiscard]] QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
+    PageController* placeholder(const QString& id);
+    void ensureCategoryNode(const QString& categoryId);
+    void setFailed(Module& module, const QString& reason);
+    [[nodiscard]] QString readSentinel() const;
+    void writeSentinel(const QString& moduleId) const;
+    void clearSentinel() const;
 
     QPointer<ApplicationController> m_controller;
     std::unique_ptr<PhosphorRegistry::PluginCatalog> m_catalog;
@@ -209,6 +236,11 @@ private:
     QHash<QString, std::shared_ptr<Module>> m_modules;
     QHash<QString, FacetCategoryMetadata> m_categories;
     QSet<QString> m_registeredCategoryNodes;
+    QHash<QString, PageController*> m_placeholders;
+    struct ActiveExtension;
+    QHash<QString, QList<std::shared_ptr<ActiveExtension>>> m_extensionsByPage;
+    QList<RefusedExtension> m_refusedExtensions;
+    QSet<QString> m_warnedExtensions;
 };
 
 } // namespace PhosphorControl

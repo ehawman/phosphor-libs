@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -9,7 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
-#include <QtQml/qqmlregistration.h>
+#include <QVariantList>
 
 #include <functional>
 
@@ -181,6 +182,22 @@ public:
     /// Remove the hook if @p owner installed it. A no-op otherwise.
     void clearNavigationHook(const QObject* owner);
 
+    /// Count @p domain as part of page @p pageId: the page shows dirty when
+    /// the domain is, and resetting the page resets the domain too. Used for
+    /// a section another module adds to the page (a Facet extension). The
+    /// domain must already be registered (registerDomain).
+    void attachDomainToPage(StagingDomain* domain, const QString& pageId);
+
+    /// The sections other modules add to slot @p slot of page @p pageId, for
+    /// the QML FacetSlot. Each entry is a map with id, moduleId, moduleName,
+    /// name, qmlSource, domain and, for a section that cannot be shown, error.
+    /// Empty without an extension provider.
+    Q_INVOKABLE QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
+    using ExtensionProvider = std::function<QVariantList(const QString& pageId, const QString& slot)>;
+    void setExtensionProvider(ExtensionProvider provider);
+    /// Tell FacetSlots on page @p pageId to read extensionsFor again.
+    void notifyExtensionsChanged(const QString& pageId);
+
     /** Navigate to the previous / next navigable page (one with a
      *  qmlSource) in the order the sidebar draws the tree
      *  (PageRegistry::pagesInTreeOrder). The current page is skipped;
@@ -280,6 +297,8 @@ Q_SIGNALS:
     /// out is named by its objectName when it has one, so give a domain a
     /// translated, human-readable objectName or none.
     void applyAllComplete(bool ok, const QStringList& errors);
+    /// The sections added to page @p pageId changed (notifyExtensionsChanged).
+    void extensionsChanged(const QString& pageId);
     /// Symmetric to applyAllComplete for discardAllAsync.
     void discardAllComplete(bool ok, const QStringList& errors);
 
@@ -315,7 +334,8 @@ private:
     /// that the navigation hook navigated on its own.
     quint64 m_navigationSerial = 0;
     NavigationHook m_navigationHook;
-    QPointer<QObject> m_navigationHookOwner;
+    ExtensionProvider m_extensionProvider;
+    QHash<QString, QList<QPointer<StagingDomain>>> m_pageAttachments;
     // Back/forward navigation history (see canGoBack/goBack). The back
     // stack's last entry is the page goBack() lands on; symmetric for
     // the forward stack. m_navigatingHistory suppresses recording while

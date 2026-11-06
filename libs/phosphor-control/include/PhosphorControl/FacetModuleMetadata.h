@@ -40,13 +40,41 @@ struct PHOSPHORCONTROL_EXPORT FacetPageMetadata
     /// SearchController itself; a host that wants unloaded pages found by
     /// them passes them to SearchController::setPageKeywords.
     QStringList keywords;
-    /// The page's simple/advanced tier.
-    PageRegistry::PageVisibility visibility = PageRegistry::PageVisibility::Always;
-    /// Draw a divider after the page's sidebar row.
-    bool dividerAfter = false;
-    /// The page's other-mode counterpart: a local page id or
-    /// `<module>:<page>`. Empty for none. See PageRegistry::Entry.
-    QString counterpart;
+    /// The page's section anchors, used by search and deep links. Every anchor
+    /// is also a place other modules can add a section: `before:<anchor>` and
+    /// `after:<anchor>`.
+    QStringList anchors;
+};
+
+/// A named place on one of the module's pages that other modules may add a
+/// section to, beyond the implicit `top`, `bottom`, `before:<anchor>` and
+/// `after:<anchor>` slots every page has. The reserved id `anchors` declares
+/// the version of a page's implicit slots instead.
+struct PHOSPHORCONTROL_EXPORT FacetExtensionPointMetadata
+{
+    /// The module's local page id.
+    QString page;
+    QString id;
+    /// Bumped whenever the slot moves or its meaning changes, so extensions
+    /// built for the old one are skipped rather than shown in the wrong place.
+    int version = 1;
+};
+
+/// A section this module adds to another module's page.
+struct PHOSPHORCONTROL_EXPORT FacetExtensionMetadata
+{
+    /// Local to the module. Facet knows it as `<module>:<id>`.
+    QString id;
+    /// The target page, `<module>:<page>`.
+    QString target;
+    /// `top`, `bottom`, `before:<anchor>`, `after:<anchor>`, or the id of one
+    /// of the target page's extension points.
+    QString slot;
+    /// The version of the slot the extension was built for.
+    int targetVersion = 1;
+    QString name;
+    QStringList keywords;
+    int order = 0;
 };
 
 /// The metadata a Facet module embeds with Q_PLUGIN_METADATA:
@@ -59,9 +87,11 @@ struct PHOSPHORCONTROL_EXPORT FacetPageMetadata
 ///       "Keywords": ["kwin"], "TranslationDomain": "facet-module-plasmazones",
 ///       "Categories": [{"Id": "...", "Name": "...", "Icon": "...", "Order": 0}],
 ///       "Pages": [{"Id": "effect", "Name": "KWin Effect", "Icon": "...",
-///                  "Parent": "", "Category": "", "Keywords": ["blur"],
-///                  "Visibility": "AdvancedOnly", "DividerAfter": false,
-///                  "Counterpart": ""}]
+///                  "Parent": "", "Keywords": ["blur"], "Anchors": ["blur"]}],
+///       "ExtensionPoints": [{"Page": "effect", "Id": "outline", "Version": 1}],
+///       "Extensions": [{"Id": "snap-assist", "Target": "placement:snapping/behavior",
+///                       "Slot": "after:drag-modifier", "TargetVersion": 1,
+///                       "Name": "KWin snap assist", "Keywords": ["assist"], "Order": 10}]
 ///     }
 ///
 /// Every `Name`, `Description` and `Keywords`, at module, category and page
@@ -94,6 +124,8 @@ struct PHOSPHORCONTROL_EXPORT FacetModuleMetadata
     /// siblings keep their declaration order, which is the order the sidebar
     /// shows them in.
     QList<FacetPageMetadata> pages;
+    QList<FacetExtensionPointMetadata> extensionPoints;
+    QList<FacetExtensionMetadata> extensions;
 
     /// Parse @p json for @p locale. Every problem is appended to @p errors,
     /// and the metadata is usable only when none was added. Unknown keys are
@@ -103,6 +135,15 @@ struct PHOSPHORCONTROL_EXPORT FacetModuleMetadata
 
     /// The page with local id @p id, or nullptr.
     [[nodiscard]] const FacetPageMetadata* page(const QString& id) const;
+    /// The extension with local id @p id, or nullptr.
+    [[nodiscard]] const FacetExtensionMetadata* extension(const QString& id) const;
+
+    /// The version slot @p slot of the local page @p pageId offers, or 0
+    /// when the page has no such slot. `top` and `bottom` always exist,
+    /// `before:<a>` and `after:<a>` exist for each of the page's anchors, and
+    /// all of them carry the version of the page's `anchors` extension point
+    /// (1 when it declares none). A named slot carries its own version.
+    [[nodiscard]] int slotVersion(const QString& pageId, const QString& slot) const;
 };
 
 } // namespace PhosphorControl
