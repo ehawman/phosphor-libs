@@ -17,9 +17,29 @@ namespace PhosphorControl {
 ///   - the catalog accepts it (IID, ApiVersion, a valid "Id")
 ///   - its metadata is valid
 ///   - it loads, and registerInto registers exactly the pages and extensions
-///     its metadata declares, with matching controller ids
-///   - every page controller, headless domain and extension domain emits
-///     applyResult and discardResult exactly once when applied and discarded
+///     its metadata declares, each page with a controller of the matching id
+///     and an absolute QML source (the rules FacetContext enforces)
+///   - every page was bound and every extension kept its domain, which code
+///     the module runs while it loads could delete
+///   - each page's and each extension's QML source exists, for a `qrc:` or
+///     `file:` URL
+///   - no page controller, headless domain or extension domain is dirty
+///     right after loading
+///   - every page controller, headless domain and extension domain answers
+///     apply() with one applyResult and discard() with one discardResult,
+///     both reporting success, and sends no second one within a short grace
+///     period
+///
+/// When the module is refused, its metadata is invalid or it does not load,
+/// run() reports that and stops, since the later checks need a loaded
+/// module. The checks after loading all run and report together.
+///
+/// The apply and discard round runs on freshly loaded, clean state, which is
+/// not how Facet drives a domain: Facet applies dirty domains only. It
+/// catches a domain that answers twice or not at all, not one whose dirty
+/// path misbehaves, so cover that in the module's own tests. A domain whose
+/// apply() writes regardless of what is staged writes wherever it is
+/// configured to, so point the module at a scratch backend first.
 ///
 /// Needs a QCoreApplication (or QGuiApplication) running on this thread.
 class PHOSPHORCONTROLTEST_EXPORT FacetTestHost

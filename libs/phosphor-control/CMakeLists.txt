@@ -150,6 +150,7 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/FacetModuleMetadata.h
     include/PhosphorControl/FacetContext.h
     include/PhosphorControl/FacetHost.h
+    include/PhosphorControl/FacetSlotModel.h
 )
 
 set(phosphorcontrol_SRCS
@@ -169,6 +170,7 @@ set(phosphorcontrol_SRCS
     src/facetmodulemetadata.cpp
     src/facetcontext.cpp
     src/facethost.cpp
+    src/facetslotmodel.cpp
 )
 
 # NOTE: three near-identical targets (PhosphorControl C++ lib +
@@ -357,6 +359,7 @@ set(phosphorcontrol_qml_FILES
     qml/AboutPageShell.qml
     qml/FacetSlot.qml
     qml/FacetExtensionFrame.qml
+    qml/FacetModulePage.qml
 )
 
 # JS helpers shared by the QML chrome — kept separate from QML_FILES

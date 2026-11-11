@@ -9,8 +9,6 @@
 
 #include <QThread>
 
-#include <algorithm>
-
 namespace PhosphorControl {
 
 FacetContext::FacetContext(const FacetModuleMetadata& metadata)
@@ -31,6 +29,26 @@ const FacetModuleMetadata& FacetContext::metadata() const
 QString FacetContext::pageId(const QString& localPageId) const
 {
     return FacetHost::pageId(m_metadata.id, localPageId);
+}
+
+QString FacetContext::registeredAs(const StagingDomain* domain) const
+{
+    for (const PageRegistration& page : m_pages) {
+        if (page.controller.data() == domain) {
+            return QStringLiteral("page %1's controller").arg(page.localId);
+        }
+    }
+    for (const ExtensionRegistration& extension : m_extensions) {
+        if (extension.domain.data() == domain) {
+            return QStringLiteral("extension %1's domain").arg(extension.localId);
+        }
+    }
+    for (const QPointer<StagingDomain>& headless : m_domains) {
+        if (headless.data() == domain) {
+            return QStringLiteral("a headless domain");
+        }
+    }
+    return QString();
 }
 
 bool FacetContext::registerPage(const QString& localPageId, PageController* controller, const QUrl& qmlSource)
@@ -70,11 +88,8 @@ bool FacetContext::registerPage(const QString& localPageId, PageController* cont
             QStringLiteral("page %1's QML source %2 is not an absolute URL").arg(localPageId, qmlSource.toString()));
         return false;
     }
-    const bool controllerTaken = std::any_of(m_pages.cbegin(), m_pages.cend(), [controller](const auto& page) {
-        return page.controller.data() == controller;
-    });
-    if (controllerTaken || m_domains.contains(QPointer<StagingDomain>(controller))) {
-        m_errors.append(QStringLiteral("page %1's controller is already registered").arg(localPageId));
+    if (const QString taken = registeredAs(controller); !taken.isEmpty()) {
+        m_errors.append(QStringLiteral("page %1's controller is already registered as %2").arg(localPageId, taken));
         return false;
     }
     m_pages.append(PageRegistration{localPageId, controller, qmlSource});
@@ -88,15 +103,8 @@ bool FacetContext::registerDomain(StagingDomain* domain)
         m_errors.append(QStringLiteral("registered a null domain"));
         return false;
     }
-    if (m_domains.contains(QPointer<StagingDomain>(domain))) {
-        m_errors.append(QStringLiteral("registered a domain twice"));
-        return false;
-    }
-    const bool isPage = std::any_of(m_pages.cbegin(), m_pages.cend(), [domain](const auto& page) {
-        return page.controller.data() == domain;
-    });
-    if (isPage) {
-        m_errors.append(QStringLiteral("registered a page controller as a domain"));
+    if (const QString taken = registeredAs(domain); !taken.isEmpty()) {
+        m_errors.append(QStringLiteral("registered a domain that is already registered as %1").arg(taken));
         return false;
     }
     if (domain->thread() != QThread::currentThread()) {
@@ -122,13 +130,31 @@ bool FacetContext::registerExtension(const QString& localExtensionId, StagingDom
         m_errors.append(QStringLiteral("registered extension %1 with no domain").arg(localExtensionId));
         return false;
     }
-    if (m_domains.contains(QPointer<StagingDomain>(domain))) {
-        m_errors.append(QStringLiteral("extension %1's domain is already registered").arg(localExtensionId));
+    if (const QString taken = registeredAs(domain); !taken.isEmpty()) {
+        m_errors.append(
+            QStringLiteral("extension %1's domain is already registered as %2").arg(localExtensionId, taken));
         return false;
     }
-    m_host->addDomain(domain);
+    if (domain->thread() != QThread::currentThread()) {
+        m_errors.append(QStringLiteral("extension %1's domain lives in another thread").arg(localExtensionId));
+        return false;
+    }
+    if (qmlSource.isEmpty() || !qmlSource.isValid()) {
+        m_errors.append(QStringLiteral("extension %1 has no valid QML source").arg(localExtensionId));
+        return false;
+    }
+    if (qmlSource.isRelative()) {
+        // FacetExtensionFrame's Loader would resolve it against
+        // org.phosphor.control's own QML directory, not the module's, and
+        // load the wrong file or none.
+        m_errors.append(QStringLiteral("extension %1's QML source %2 is not an absolute URL")
+                            .arg(localExtensionId, qmlSource.toString()));
+        return false;
+    }
+    // In m_domains only for the host's checks after registerInto. The host
+    // registers and attaches it once the section is shown.
     m_domains.append(domain);
-    m_host->addExtension(*m_host->m_modules.value(m_metadata.id), localExtensionId, domain, qmlSource);
+    m_extensions.append(ExtensionRegistration{localExtensionId, domain, qmlSource});
     m_registeredExtensions.insert(localExtensionId);
     return true;
 }
