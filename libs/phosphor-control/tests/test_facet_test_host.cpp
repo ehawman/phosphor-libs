@@ -3,34 +3,65 @@
 
 #include <PhosphorControl/FacetTestHost.h>
 
+#include "facet_fixtures.h"
+
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QScopeGuard>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVariant>
 
-#ifndef PHOSPHOR_CONTROL_FIXTURE_DIR
-#error "PHOSPHOR_CONTROL_FIXTURE_DIR must be defined by tests/CMakeLists.txt"
+#include <algorithm>
+
+#ifndef PHOSPHOR_CONTROL_GOOD_ANCHORS
+#error "PHOSPHOR_CONTROL_GOOD_ANCHORS must be defined by tests/CMakeLists.txt"
 #endif
-#ifndef PHOSPHOR_CONTROL_STAGING_DIR
-#error "PHOSPHOR_CONTROL_STAGING_DIR must be defined by tests/CMakeLists.txt"
+#ifndef PHOSPHOR_CONTROL_GOODNEXT_ANCHORS
+#error "PHOSPHOR_CONTROL_GOODNEXT_ANCHORS must be defined by tests/CMakeLists.txt"
 #endif
 
 using namespace PhosphorControl;
+using PhosphorControlTest::fixturePath;
 
 namespace {
 
-// A FacetTestHost for fixture @p variant, staging under the build tree.
-FacetTestHost hostFor(const char* variant)
+// Where this run's FacetTestHosts stage, under the build tree: one directory
+// per process, which initTestCase() sweeps when its process is gone.
+QString stagingDirectory()
 {
-    FacetTestHost host(QStringLiteral(PHOSPHOR_CONTROL_FIXTURE_DIR) + QLatin1Char('/') + QLatin1String(variant)
-                       + QStringLiteral(".so"));
-    host.setStagingDirectory(QStringLiteral(PHOSPHOR_CONTROL_STAGING_DIR));
+    return QStringLiteral(PHOSPHOR_CONTROL_STAGING_DIR "/test_facet_test_host-")
+        + QString::number(QCoreApplication::applicationPid());
+}
+
+// A FacetTestHost for fixture @p variant, staging under the build tree.
+FacetTestHost hostFor(const QString& variant)
+{
+    FacetTestHost host(fixturePath(variant));
+    host.setStagingDirectory(stagingDirectory());
     return host;
 }
 
 QString joined(const QStringList& problems)
 {
     return problems.join(QLatin1Char('\n'));
+}
+
+bool anyStartsWith(const QStringList& problems, const QString& start)
+{
+    return std::any_of(problems.cbegin(), problems.cend(), [&start](const QString& problem) {
+        return problem.startsWith(start);
+    });
+}
+
+bool writeFile(const QString& path, const QByteArray& content)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(content) == content.size();
 }
 
 // What the config fixtures read and write (see fakemodule.cpp), cleared
@@ -49,45 +80,102 @@ class TestFacetTestHost : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        PhosphorControlTest::sweepDeadStaging(QRegularExpression(QStringLiteral("^test_facet_test_host-(\\d+)$")));
+        QVERIFY(QDir().mkpath(stagingDirectory()));
+    }
+
+    void cleanupTestCase()
+    {
+        QDir(stagingDirectory()).removeRecursively();
+    }
+
+    void aWellBehavedModulePasses_data()
+    {
+        QTest::addColumn<QString>("variant");
+        QTest::newRow("good") << QStringLiteral("good");
+        // Its file is goodnext.so and its id is good: the module is found by
+        // the id in its metadata.
+        QTest::newRow("an id that is not its file name") << QStringLiteral("goodnext");
+    }
+
     void aWellBehavedModulePasses()
     {
-        FacetTestHost host = hostFor("good");
+        QFETCH(QString, variant);
+        FacetTestHost host = hostFor(variant);
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
     }
 
     void reportsAContractBreach_data()
     {
-        QTest::addColumn<QByteArray>("variant");
+        QTest::addColumn<QString>("variant");
         QTest::addColumn<QString>("expected");
-        QTest::newRow("skips a page") << QByteArray("missingpage") << QStringLiteral("did not register page about");
-        QTest::newRow("no QML") << QByteArray("noqml") << QStringLiteral("no valid QML source");
-        QTest::newRow("relative QML") << QByteArray("relativeqml") << QStringLiteral("not an absolute URL");
-        QTest::newRow("missing QML file") << QByteArray("missingqml") << QStringLiteral("does not exist");
-        QTest::newRow("invalid metadata") << QByteArray("badmetadata") << QStringLiteral("invalid metadata");
-        QTest::newRow("not a module") << QByteArray("notamodule") << QStringLiteral("IFacetModule");
+        QTest::newRow("skips a page") << QStringLiteral("missingpage") << QStringLiteral("did not register page about");
+        QTest::newRow("an undeclared page")
+            << QStringLiteral("extrapage")
+            << QStringLiteral("registered page undeclared, which the metadata does not declare");
+        QTest::newRow("a controller with the wrong id") << QStringLiteral("wrongid") << QStringLiteral("wrong:id");
+        QTest::newRow("no QML") << QStringLiteral("noqml") << QStringLiteral("no valid QML source");
+        QTest::newRow("relative QML") << QStringLiteral("relativeqml") << QStringLiteral("not an absolute URL");
+        QTest::newRow("missing QML file") << QStringLiteral("missingqml") << QStringLiteral("does not exist");
+        QTest::newRow("invalid metadata") << QStringLiteral("badmetadata") << QStringLiteral("invalid metadata");
+        QTest::newRow("not a module") << QStringLiteral("notamodule") << QStringLiteral("IFacetModule");
+        QTest::newRow("a library that cannot be loaded") << QStringLiteral("extenderbroken")
+                                                         << fixturePath(QStringLiteral("extenderbroken"))
+                + QStringLiteral(": undefined symbol: phosphor_control_test_missing_function");
         QTest::newRow("skips an extension")
-            << QByteArray("missingextension") << QStringLiteral("did not register extension second");
+            << QStringLiteral("missingextension") << QStringLiteral("did not register extension second");
+        QTest::newRow("an undeclared extension")
+            << QStringLiteral("extraextension")
+            << QStringLiteral("registered extension undeclared, which the metadata does not declare");
+        QTest::newRow("an extension with relative QML")
+            << QStringLiteral("extensionrelative")
+            << QStringLiteral("extension first's QML source Section.qml is not an absolute URL");
+        QTest::newRow("an extension with no QML")
+            << QStringLiteral("extensionnoqml") << QStringLiteral("extension first has no valid QML source");
         QTest::newRow("missing extension QML file")
-            << QByteArray("extensionmissingqml")
+            << QStringLiteral("extensionmissingqml")
             << QStringLiteral(
                    "extension extensionmissingqml:first's QML source qrc:/fake/MissingSection.qml does not "
                    "exist");
         QTest::newRow("page controller deleted while loading")
-            << QByteArray("deletesduringload")
+            << QStringLiteral("deletesduringload")
             << QStringLiteral("page deletesduringload:general was not bound, so Facet keeps its placeholder");
         QTest::newRow("section domain deleted while loading")
-            << QByteArray("deletesduringload")
+            << QStringLiteral("deletesduringload")
             << QStringLiteral("extension deletesduringload:first's domain was deleted while the module loaded");
+        QTest::newRow("a provider without the metadata flag")
+            << QStringLiteral("undeclaredprovider")
+            << QStringLiteral("registered a search provider without \"SearchProviders\": true in its metadata");
+        QTest::newRow("a provider in a broken registration")
+            << QStringLiteral("providersbroken") << QStringLiteral("registered a null domain");
+        QTest::newRow("a null provider") << QStringLiteral("badproviders")
+                                         << QStringLiteral("registered a null search provider");
+        QTest::newRow("a provider registered twice")
+            << QStringLiteral("badproviders") << QStringLiteral("registered a search provider twice");
     }
 
     void reportsAContractBreach()
     {
-        QFETCH(QByteArray, variant);
+        QFETCH(QString, variant);
         QFETCH(QString, expected);
-        FacetTestHost host = hostFor(variant.constData());
+        FacetTestHost host = hostFor(variant);
         const QString problems = joined(host.run());
         QVERIFY2(problems.contains(expected), qPrintable(problems));
+    }
+
+    void reportsMetadataWarnings()
+    {
+        // An unknown key loads, for a newer Facet's sake, and is still a
+        // problem here: the module is built against this Facet.
+        FacetTestHost host = hostFor(QStringLiteral("typokey"));
+        const QStringList problems = host.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().startsWith(QStringLiteral("metadata: "))
+                     && problems.first().contains(QStringLiteral("unknown key \"Keywrods\"")),
+                 qPrintable(problems.first()));
     }
 
     void neverWritesTheConfigFileAModuleOpens()
@@ -101,41 +189,48 @@ private Q_SLOTS:
         QVERIFY(scratch.isValid());
         const QString path = scratch.filePath(QStringLiteral("app/config.json"));
         qputenv("FAKE_CONFIG_PATH", QFile::encodeName(path));
-        FacetTestHost host = hostFor("sharera");
+        FacetTestHost host = hostFor(QStringLiteral("sharera"));
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
-        // Opened, and somewhere else.
+        // Opened under the staging directory, as the same path below its
+        // redirect directory, and gone with it once run() returned.
         const QStringList opened = qApp->property("fakeConfigFactoryPaths").toStringList();
         QCOMPARE(opened.size(), 1);
-        QVERIFY2(opened.first() != path, qPrintable(opened.first()));
+        const QRegularExpression redirected(QLatin1Char('^') + QRegularExpression::escape(stagingDirectory())
+                                            + QStringLiteral("/facet-test-[^/]+/config")
+                                            + QRegularExpression::escape(QFileInfo(path).absoluteFilePath())
+                                            + QLatin1Char('$'));
+        QVERIFY2(redirected.match(opened.first()).hasMatch(), qPrintable(opened.first()));
+        QVERIFY(!QFileInfo::exists(opened.first()));
+        QVERIFY(QDir(stagingDirectory()).isEmpty());
         QVERIFY(!QFileInfo::exists(path));
         QVERIFY(!QFileInfo::exists(scratch.filePath(QStringLiteral("app"))));
     }
 
     void reportsAConfigFileItCannotOpen_data()
     {
-        QTest::addColumn<QByteArray>("variant");
+        QTest::addColumn<QString>("variant");
         // "@dir" stands for a scratch directory, in both columns.
         QTest::addColumn<QString>("configPath");
         QTest::addColumn<QString>("expected");
         QTest::newRow("a factory that makes no backend")
-            << QByteArray("confignull") << QStringLiteral("@dir/config.json")
+            << QStringLiteral("confignull") << QStringLiteral("@dir/config.json")
             << QStringLiteral("could not open config file @dir/config.json");
-        QTest::newRow("a relative path") << QByteArray("relativeconfig") << QString()
+        QTest::newRow("a relative path") << QStringLiteral("relativeconfig") << QString()
                                          << QStringLiteral("relative.json, which is not an absolute path");
-        QTest::newRow("a Qt resource") << QByteArray("sharera") << QStringLiteral(":/fake/config.json")
+        QTest::newRow("a Qt resource") << QStringLiteral("sharera") << QStringLiteral(":/fake/config.json")
                                        << QStringLiteral(":/fake/config.json, which is a Qt resource path");
-        QTest::newRow("a directory") << QByteArray("sharera") << QStringLiteral("@dir/config/")
+        QTest::newRow("a directory") << QStringLiteral("sharera") << QStringLiteral("@dir/config/")
                                      << QStringLiteral("@dir/config/, which has no file name");
-        QTest::newRow("a directory named by .") << QByteArray("sharera") << QStringLiteral("@dir/config/.")
+        QTest::newRow("a directory named by .") << QStringLiteral("sharera") << QStringLiteral("@dir/config/.")
                                                 << QStringLiteral("@dir/config/., which has no file name");
-        QTest::newRow("a directory named by ..") << QByteArray("sharera") << QStringLiteral("@dir/config/..")
+        QTest::newRow("a directory named by ..") << QStringLiteral("sharera") << QStringLiteral("@dir/config/..")
                                                  << QStringLiteral("@dir/config/.., which has no file name");
     }
 
     void reportsAConfigFileItCannotOpen()
     {
-        QFETCH(QByteArray, variant);
+        QFETCH(QString, variant);
         QFETCH(QString, configPath);
         QFETCH(QString, expected);
         clearConfigFixtureState();
@@ -145,7 +240,7 @@ private Q_SLOTS:
         if (!configPath.isEmpty()) {
             qputenv("FAKE_CONFIG_PATH", QFile::encodeName(configPath.replace(QLatin1String("@dir"), scratch.path())));
         }
-        FacetTestHost host = hostFor(variant.constData());
+        FacetTestHost host = hostFor(variant);
         const QString problems = joined(host.run());
         const QString reason = expected.replace(QLatin1String("@dir"), scratch.path());
         QVERIFY2(problems.contains(QStringLiteral("did not load")) && problems.contains(reason), qPrintable(problems));
@@ -155,7 +250,7 @@ private Q_SLOTS:
     {
         // None of its targets is installed here, and its sections' QML and
         // domains are checked all the same.
-        FacetTestHost host = hostFor("extender");
+        FacetTestHost host = hostFor(QStringLiteral("extender"));
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
     }
@@ -164,178 +259,422 @@ private Q_SLOTS:
     {
         // One page, the headless domain and two sections, each answering
         // apply() twice, each named so its author can find it.
-        FacetTestHost host = hostFor("extensiondouble");
+        FacetTestHost host = hostFor(QStringLiteral("extensiondouble"));
         const QStringList problems = host.run();
         QCOMPARE(problems.size(), 4);
         const QString all = joined(problems);
-        QVERIFY2(all.contains(QStringLiteral("extension extensiondouble:first's domain emitted applyResult 2 times")),
-                 qPrintable(all));
-        QVERIFY2(all.contains(QStringLiteral("extension extensiondouble:second's domain emitted applyResult 2 times")),
-                 qPrintable(all));
-        QVERIFY2(all.contains(QStringLiteral("FakeDomain emitted applyResult 2 times")), qPrintable(all));
+        for (const QString& name :
+             {QStringLiteral("page extensiondouble:general"),
+              QStringLiteral("extension extensiondouble:first's domain"),
+              QStringLiteral("extension extensiondouble:second's domain"), QStringLiteral("FakeDomain")}) {
+            QVERIFY2(all.contains(name + QStringLiteral(" emitted applyResult 2 times")), qPrintable(all));
+        }
     }
 
     void checksSearchProviders()
     {
-        FacetTestHost good(fixture("providers"));
-        QStringList problems = good.run();
-        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+        FacetTestHost providers = hostFor(QStringLiteral("providers"));
+        QStringList problems = providers.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
 
-        FacetTestHost stray(fixture("strayprovider"));
+        FacetTestHost stray = hostFor(QStringLiteral("strayprovider"));
         problems = stray.run();
         QCOMPARE(problems.size(), 1);
         QVERIFY2(problems.first().contains(QStringLiteral("elsewhere:page")), qPrintable(problems.first()));
+
+        // Of its five entries only the setting at an anchor its own page
+        // does not list is wrong. The section and the setting on the page it
+        // extends cannot be checked without that page's module, the action
+        // has no page to check, and the entity needs no anchor.
+        FacetTestHost checks = hostFor(QStringLiteral("providerchecks"));
+        problems = checks.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains(QStringLiteral("(providerchecks:general#nope) names an anchor its page")),
+                 qPrintable(problems.first()));
+
+        // With that module, the setting at an anchor its page does not list
+        // is wrong too, and the section at one it lists is not.
+        FacetTestHost withTarget = hostFor(QStringLiteral("providerchecks"));
+        withTarget.addTargetModule(fixturePath(QStringLiteral("good")));
+        problems = withTarget.run();
+        QCOMPARE(problems.size(), 2);
+        QVERIFY2(problems.at(1).contains(
+                     QStringLiteral("(good:general#gone) names an anchor page good:general does not list")),
+                 qPrintable(problems.at(1)));
+
+        FacetTestHost none = hostFor(QStringLiteral("providersnone"));
+        problems = none.run();
+        QCOMPARE(problems,
+                 QStringList{QStringLiteral(
+                     "its metadata says \"SearchProviders\": true, but it registered no search provider")});
     }
 
     void checksExtensionsAgainstTheirTargets()
     {
-        FacetTestHost fits(fixture("extender"));
-        fits.addTargetModule(fixture("good"));
+        FacetTestHost fits = hostFor(QStringLiteral("extender"));
+        fits.addTargetModule(fixturePath(QStringLiteral("good")));
         QStringList problems = fits.run();
-        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
 
-        FacetTestHost misfits(fixture("badextender"));
-        misfits.addTargetModule(fixture("good"));
+        FacetTestHost misfits = hostFor(QStringLiteral("badextender"));
+        misfits.addTargetModule(fixturePath(QStringLiteral("good")));
         problems = misfits.run();
-        QCOMPARE(problems.size(), 5);
+        QStringList refused;
         for (const QString& problem : std::as_const(problems)) {
-            QVERIFY2(problem.startsWith(QStringLiteral("extension badextender:")), qPrintable(problem));
+            QVERIFY2(problem.startsWith(QStringLiteral("extension "))
+                         && problem.contains(QStringLiteral(" is refused: ")),
+                     qPrintable(problem));
+            refused.append(problem.section(QLatin1Char(' '), 1, 1));
         }
+        std::sort(refused.begin(), refused.end());
+        QCOMPARE(refused,
+                 (QStringList{QStringLiteral("badextender:new-anchors"), QStringLiteral("badextender:no-anchor"),
+                              QStringLiteral("badextender:no-page"), QStringLiteral("badextender:no-point"),
+                              QStringLiteral("badextender:old-panel")}));
+
+        // A target's own refused extensions are its author's business.
+        FacetTestHost target = hostFor(QStringLiteral("good"));
+        target.addTargetModule(fixturePath(QStringLiteral("badextender")));
+        problems = target.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+    }
+
+    void checksAnchorsAgainstThePreviousRelease_data()
+    {
+        QTest::addColumn<QByteArray>("json");
+        // Each must be in one of the problems, and there are exactly as many
+        // problems.
+        QTest::addColumn<QStringList>("expected");
+        QTest::newRow("unchanged") << QByteArray(R"({ "Module": "good", "Pages": {
+            "general": { "Version": 1, "Anchors": ["speed"], "ExtensionPoints": { "panel": 2 } } } })")
+                                   << QStringList();
+        QTest::newRow("an anchor added at the same version")
+            << QByteArray(R"({ "Module": "good", "Pages": { "general": { "Version": 1, "Anchors": [] } } })")
+            << QStringList();
+        // A page can never go, whatever its version. An anchor can go with a
+        // bump of its page's anchors version.
+        QTest::newRow("a page gone, and an anchor gone with no version bump")
+            << QByteArray(R"({ "Module": "good", "Pages": {
+            "general": { "Version": 1, "Anchors": ["speed", "gone"] }, "removed": { "Version": 1, "Anchors": [] } } })")
+            << QStringList{QStringLiteral("anchor gone of page general is gone"),
+                           QStringLiteral("page removed of the previous "
+                                          "release is gone")};
+        // Its anchors are not compared: the version says they are not the
+        // same anchors.
+        QTest::newRow("the anchors version went down")
+            << QByteArray(R"({ "Module": "good", "Pages": { "general": { "Version": 3, "Anchors": ["gone"] } } })")
+            << QStringList{QStringLiteral("page general's anchors version went down from 3 to 1")};
+        QTest::newRow("a named point gone and one whose version went down")
+            << QByteArray(R"({ "Module": "good", "Pages": {
+            "general": { "Version": 1, "Anchors": [], "ExtensionPoints": { "panel": 3, "vanished": 1 } } } })")
+            << QStringList{QStringLiteral("extension point panel of page general went down from version 3 to 2"),
+                           QStringLiteral("extension point vanished of page general is gone")};
+        QTest::newRow("a named point whose version went up") << QByteArray(R"({ "Module": "good", "Pages": {
+            "general": { "Version": 1, "Anchors": [], "ExtensionPoints": { "panel": 1 } } } })")
+                                                             << QStringList();
+        QTest::newRow("another module's file") << QByteArray(R"({ "Module": "other", "Pages": {} })")
+                                               << QStringList{QStringLiteral("are for module other, not good")};
+        QTest::newRow("malformed JSON") << QByteArray(R"({ "Module": )")
+                                        << QStringList{QStringLiteral("are not valid JSON")};
+        QTest::newRow("not an object") << QByteArray("[]") << QStringList{QStringLiteral("are not a JSON object")};
     }
 
     void checksAnchorsAgainstThePreviousRelease()
     {
+        QFETCH(QByteArray, json);
+        QFETCH(QStringList, expected);
         QTemporaryDir dir;
-        const auto previous = [&dir](const QByteArray& json) {
-            const QString path = dir.filePath(QStringLiteral("anchors.json"));
-            QFile file(path);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(json) != json.size()) {
-                qWarning() << "cannot write" << path;
-            }
-            return path;
-        };
-        const auto run = [](const QString& anchors) {
-            FacetTestHost host(fixture("good"));
-            host.setPreviousAnchors(anchors);
-            return host.run();
-        };
-        // Unchanged.
-        QCOMPARE(
-            run(previous(R"({ "Module": "good", "Pages": { "general": { "Version": 1, "Anchors": ["speed"] } } })")),
-            QStringList());
-        // An anchor and a page gone with no version bump.
-        QStringList problems = run(previous(R"({ "Module": "good", "Pages": {
-            "general": { "Version": 1, "Anchors": ["speed", "gone"] }, "removed": { "Version": 1, "Anchors": [] } } })"));
-        QCOMPARE(problems.size(), 2);
-        QVERIFY2(problems.join(QLatin1Char('\n')).contains(QStringLiteral("anchor gone of page general")),
-                 qPrintable(problems.join(QLatin1Char('\n'))));
-        QVERIFY2(problems.join(QLatin1Char('\n')).contains(QStringLiteral("page removed")),
-                 qPrintable(problems.join(QLatin1Char('\n'))));
-        // The previous release had a higher version than this one.
-        problems = run(previous(R"({ "Module": "good", "Pages": { "general": { "Version": 3, "Anchors": [] } } })"));
-        QCOMPARE(problems.size(), 1);
-        QVERIFY(problems.first().contains(QStringLiteral("went down")));
-        // Another module's file.
-        problems = run(previous(R"({ "Module": "other", "Pages": {} })"));
-        QCOMPARE(problems.size(), 1);
-        QVERIFY(problems.first().contains(QStringLiteral("not good")));
-    }
-
-    void reportsADomainThatAnswersTwice()
-    {
-        FacetTestHost host = hostFor("doubleresult");
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("anchors.json"));
+        QVERIFY(writeFile(path, json));
+        FacetTestHost host = hostFor(QStringLiteral("good"));
+        host.setPreviousAnchors(path);
         const QStringList problems = host.run();
-        // Every page and the headless domain answer apply() twice.
-        QCOMPARE(problems.size(), 4);
-        for (const QString& problem : problems) {
-            QVERIFY2(problem.contains(QStringLiteral("applyResult 2 times")), qPrintable(problem));
+        QCOMPARE(problems.size(), expected.size());
+        for (const QString& problem : std::as_const(expected)) {
+            QVERIFY2(joined(problems).contains(problem), qPrintable(joined(problems)));
         }
     }
 
-    void reportsADomainThatAnswersDiscardTwice()
+    void reportsPreviousAnchorsItCannotRead()
     {
-        FacetTestHost host = hostFor("doublediscard");
+        FacetTestHost host = hostFor(QStringLiteral("good"));
+        host.setPreviousAnchors(QStringLiteral("/nonexistent/anchors.json"));
         const QStringList problems = host.run();
-        QCOMPARE(problems.size(), 4);
-        for (const QString& problem : problems) {
-            QVERIFY2(problem.contains(QStringLiteral("discardResult 2 times")), qPrintable(problem));
-        }
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(
+            problems.first().startsWith(QStringLiteral("cannot read the previous anchors /nonexistent/anchors.json")),
+            qPrintable(problems.first()));
     }
 
-    void catchesASecondResultSentFromTheEventLoop()
+    void checksAReleaseAgainstTheAnchorsTheToolWrote()
     {
+        // The anchors.json phosphor_add_facet_module_metadata generated for
+        // good and for its next release, goodnext, which renames an anchor
+        // and raises the page's anchors version for it.
+        FacetTestHost same = hostFor(QStringLiteral("good"));
+        same.setPreviousAnchors(QStringLiteral(PHOSPHOR_CONTROL_GOOD_ANCHORS));
+        QStringList problems = same.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+
+        FacetTestHost next = hostFor(QStringLiteral("goodnext"));
+        next.setPreviousAnchors(QStringLiteral(PHOSPHOR_CONTROL_GOOD_ANCHORS));
+        problems = next.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+
+        FacetTestHost back = hostFor(QStringLiteral("good"));
+        back.setPreviousAnchors(QStringLiteral(PHOSPHOR_CONTROL_GOODNEXT_ANCHORS));
+        problems = back.run();
+        QCOMPARE(problems, QStringList{QStringLiteral("page general's anchors version went down from 2 to 1")});
+    }
+
+    void reportsEveryDomainThatAnswersWrongly_data()
+    {
+        QTest::addColumn<QString>("variant");
+        QTest::addColumn<int>("timeoutMs");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("apply answered twice")
+            << QStringLiteral("doubleresult") << 0 << QStringLiteral("applyResult 2 times");
+        QTest::newRow("discard answered twice")
+            << QStringLiteral("doublediscard") << 0 << QStringLiteral("discardResult 2 times");
         // The second applyResult arrives on a later event-loop turn, which
         // only waiting in an event loop can see.
-        FacetTestHost host = hostFor("lateresult");
+        QTest::newRow("a second answer from the event loop")
+            << QStringLiteral("lateresult") << 0 << QStringLiteral("applyResult 2 times");
+        QTest::newRow("no answer") << QStringLiteral("silent") << 100 << QStringLiteral("applyResult 0 times");
+    }
+
+    void reportsEveryDomainThatAnswersWrongly()
+    {
+        QFETCH(QString, variant);
+        QFETCH(int, timeoutMs);
+        QFETCH(QString, expected);
+        FacetTestHost host = hostFor(variant);
+        if (timeoutMs > 0) {
+            host.setResultTimeoutMs(timeoutMs);
+        }
         const QStringList problems = host.run();
+        // Every page and the headless domain.
         QCOMPARE(problems.size(), 4);
         for (const QString& problem : problems) {
-            QVERIFY2(problem.contains(QStringLiteral("applyResult 2 times")), qPrintable(problem));
+            QVERIFY2(problem.contains(expected), qPrintable(problem));
         }
     }
 
     void reportsAFailedApply()
     {
-        FacetTestHost host = hostFor("failingapply");
+        FacetTestHost host = hostFor(QStringLiteral("failingapply"));
         const QString problems = joined(host.run());
         QVERIFY2(problems.contains(QStringLiteral("reported a failed apply(): disk full")), qPrintable(problems));
     }
 
     void reportsADomainThatDeletesItself()
     {
-        FacetTestHost host = hostFor("selfdelete");
-        const QString problems = joined(host.run());
-        QVERIFY2(problems.contains(QStringLiteral("was deleted by apply()")), qPrintable(problems));
+        FacetTestHost host = hostFor(QStringLiteral("selfdelete"));
+        const QStringList problems = host.run();
+        // Every page and the headless domain.
+        QCOMPARE(problems.size(), 4);
+        for (const QString& problem : problems) {
+            QVERIFY2(problem.endsWith(QStringLiteral(" was deleted by apply()")), qPrintable(problem));
+        }
+        QVERIFY2(problems.contains(QStringLiteral("page selfdelete:general was deleted by apply()")),
+                 qPrintable(joined(problems)));
         // A headless domain is named by its objectName.
-        QVERIFY2(problems.contains(QStringLiteral("FakeDomain was deleted by apply()")), qPrintable(problems));
+        QVERIFY2(problems.contains(QStringLiteral("FakeDomain was deleted by apply()")), qPrintable(joined(problems)));
     }
 
     void reportsADomainDirtyAtLoad()
     {
-        FacetTestHost host = hostFor("dirtyatload");
-        const QString problems = joined(host.run());
-        QVERIFY2(problems.contains(QStringLiteral("FakeDomain is dirty right after loading")), qPrintable(problems));
-    }
-
-    void reportsADomainThatNeverAnswers()
-    {
-        FacetTestHost host = hostFor("silent");
-        host.setResultTimeoutMs(100);
+        FacetTestHost host = hostFor(QStringLiteral("dirtyatload"));
         const QStringList problems = host.run();
         QCOMPARE(problems.size(), 4);
         for (const QString& problem : problems) {
-            QVERIFY2(problem.contains(QStringLiteral("applyResult 0 times")), qPrintable(problem));
+            QVERIFY2(problem.endsWith(QStringLiteral(" is dirty right after loading")), qPrintable(problem));
         }
+        QVERIFY2(problems.contains(QStringLiteral("page dirtyatload:general is dirty right after loading")),
+                 qPrintable(joined(problems)));
+        QVERIFY2(problems.contains(QStringLiteral("FakeDomain is dirty right after loading")),
+                 qPrintable(joined(problems)));
+    }
+
+    void reportsABrokenDiscard()
+    {
+        // Every page and the headless domain report a failed discard() and
+        // delete themselves in it. The headless domain has no objectName, so
+        // it goes by its class and its place.
+        FacetTestHost host = hostFor(QStringLiteral("discardbroken"));
+        const QStringList problems = host.run();
+        QCOMPARE(problems.size(), 8);
+        for (const QString& name :
+             {QStringLiteral("page discardbroken:general"), QStringLiteral("page discardbroken:general/advanced"),
+              QStringLiteral("page discardbroken:about"), QStringLiteral("FakeDomain (headless domain 1)")}) {
+            QVERIFY2(problems.contains(name + QStringLiteral(" reported a failed discard(): locked")),
+                     qPrintable(joined(problems)));
+            QVERIFY2(problems.contains(name + QStringLiteral(" was deleted by discard()")),
+                     qPrintable(joined(problems)));
+        }
+    }
+
+    void seesWhatLoadingDeletesLater()
+    {
+        // The first page's controller and the first section's domain are
+        // deleted with deleteLater() while the module loads, and the
+        // headless domain's apply() deletes the last section's domain.
+        FacetTestHost host = hostFor(QStringLiteral("deleteslater"));
+        const QStringList problems = host.run();
+        QCOMPARE(
+            problems,
+            (QStringList{
+                QStringLiteral("page deleteslater:general's controller was deleted after it was bound"),
+                QStringLiteral("extension deleteslater:first's domain was deleted while the module loaded"),
+                QStringLiteral("extension deleteslater:second's domain was deleted before its apply() was called")}));
     }
 
     void reportsARefusedModule()
     {
-        FacetTestHost host = hostFor("wrongapi");
-        const QString problems = joined(host.run());
-        QVERIFY2(problems.contains(QStringLiteral("refused")) && problems.contains(QStringLiteral("ApiVersion 2")),
-                 qPrintable(problems));
+        FacetTestHost host = hostFor(QStringLiteral("wrongapi"));
+        const QStringList problems = host.run();
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().startsWith(fixturePath(QStringLiteral("wrongapi")) + QStringLiteral(": refused: "))
+                     && problems.first().contains(QStringLiteral("ApiVersion 2")),
+                 qPrintable(problems.first()));
     }
 
     void reportsAMissingFile()
     {
         FacetTestHost host(QStringLiteral("/nonexistent/module.so"));
         QCOMPARE(host.run(), QStringList{QStringLiteral("no module file at /nonexistent/module.so")});
+
+        FacetTestHost target = hostFor(QStringLiteral("good"));
+        target.addTargetModule(QStringLiteral("/nonexistent/target.so"));
+        QCOMPARE(target.run(), QStringList{QStringLiteral("no target module file at /nonexistent/target.so")});
+    }
+
+    void reportsAFileThatIsNotAPlugin_data()
+    {
+        QTest::addColumn<bool>("soFile");
+        // Staged as a .so file like any other, so the catalog reads it.
+        QTest::newRow("an executable") << false;
+        QTest::newRow("a .so file") << true;
     }
 
     void reportsAFileThatIsNotAPlugin()
     {
-        // The test executable is a file, but no Facet module.
-        FacetTestHost host(QCoreApplication::applicationFilePath());
-        host.setStagingDirectory(QStringLiteral(PHOSPHOR_CONTROL_STAGING_DIR));
-        const QString problems = joined(host.run());
-        QVERIFY2(problems.contains(QStringLiteral("no Facet module found")), qPrintable(problems));
+        QFETCH(bool, soFile);
+        QTemporaryDir scratch;
+        QVERIFY(scratch.isValid());
+        QString path = QCoreApplication::applicationFilePath();
+        if (soFile) {
+            path = scratch.filePath(QStringLiteral("junk.so"));
+            QVERIFY(writeFile(path, QByteArrayLiteral("not a library")));
+        }
+        FacetTestHost host(path);
+        host.setStagingDirectory(stagingDirectory());
+        QCOMPARE(host.run(), QStringList{path + QStringLiteral(": refused: not a Qt plugin")});
+    }
+
+    void reportsARefusedTargetByItsPath()
+    {
+        QTemporaryDir scratch;
+        QVERIFY(scratch.isValid());
+        const QString junk = scratch.filePath(QStringLiteral("junk.so"));
+        QVERIFY(writeFile(junk, QByteArrayLiteral("not a library")));
+        const QString wrongApi = fixturePath(QStringLiteral("wrongapi"));
+
+        // The module passes, and each refused target is named.
+        FacetTestHost extender = hostFor(QStringLiteral("extender"));
+        extender.addTargetModule(junk);
+        extender.addTargetModule(wrongApi);
+        QStringList problems = extender.run();
+        QCOMPARE(problems.size(), 2);
+        QVERIFY2(problems.contains(junk + QStringLiteral(": refused: not a Qt plugin")), qPrintable(joined(problems)));
+        QVERIFY2(anyStartsWith(problems, wrongApi + QStringLiteral(": refused: ")), qPrintable(joined(problems)));
+
+        // A refused target does not hide that the module was refused too.
+        FacetTestHost refused(junk);
+        refused.setStagingDirectory(stagingDirectory());
+        refused.addTargetModule(wrongApi);
+        problems = refused.run();
+        QCOMPARE(problems.size(), 2);
+        QVERIFY2(problems.contains(junk + QStringLiteral(": refused: not a Qt plugin")), qPrintable(joined(problems)));
+        QVERIFY2(anyStartsWith(problems, wrongApi + QStringLiteral(": refused: ")), qPrintable(joined(problems)));
+    }
+
+    void refusesATargetThatSharesAnId()
+    {
+        const QString good = fixturePath(QStringLiteral("good"));
+        const QString goodNext = fixturePath(QStringLiteral("goodnext"));
+
+        // goodnext is a build of good: it would stand in for the module
+        // under test.
+        FacetTestHost self = hostFor(QStringLiteral("good"));
+        self.addTargetModule(goodNext);
+        QCOMPARE(self.run(),
+                 QStringList{goodNext
+                             + QStringLiteral(": not used as a target: it has the id good of the module "
+                                              "under test")});
+
+        FacetTestHost twins = hostFor(QStringLiteral("extender"));
+        twins.addTargetModule(good);
+        twins.addTargetModule(goodNext);
+        QCOMPARE(
+            twins.run(),
+            QStringList{goodNext + QStringLiteral(": not used as a target: target %1 has its id good too").arg(good)});
+    }
+
+    void stagesTargetsThatShareAFileName()
+    {
+        // Another module in a file named like the first target's.
+        QTemporaryDir scratch;
+        QVERIFY(scratch.isValid());
+        const QString renamed = scratch.filePath(QStringLiteral("good.so"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("extender2")), renamed));
+        FacetTestHost host = hostFor(QStringLiteral("extender"));
+        host.addTargetModule(fixturePath(QStringLiteral("good")));
+        host.addTargetModule(renamed);
+        const QStringList problems = host.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+    }
+
+    void acceptsRelativePaths()
+    {
+        const QString current = QDir::currentPath();
+        const auto restore = qScopeGuard([&current]() {
+            QDir::setCurrent(current);
+        });
+        QVERIFY(QDir::setCurrent(QStringLiteral(PHOSPHOR_CONTROL_FIXTURE_DIR)));
+        FacetTestHost host(QStringLiteral("good.so"));
+        host.setStagingDirectory(QDir::current().relativeFilePath(stagingDirectory()));
+        host.addTargetModule(QStringLiteral("extender.so"));
+        const QStringList problems = host.run();
+        QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
+    }
+
+    void reportsAStagingDirectoryItCannotMake()
+    {
+        // Under a file, where no directory can be made.
+        const QString under = QCoreApplication::applicationFilePath() + QStringLiteral("/staging");
+        FacetTestHost host = hostFor(QStringLiteral("good"));
+        host.setStagingDirectory(under);
+        QCOMPARE(host.run(), QStringList{QStringLiteral("cannot create a temporary directory under %1").arg(under)});
+    }
+
+    void waitsForAResultThatComesLater_data()
+    {
+        QTest::addColumn<int>("timeoutMs");
+        QTest::newRow("the default timeout") << FacetTestHost::DefaultResultTimeoutMs;
+        // Restores the default rather than waiting for nothing.
+        QTest::newRow("zero") << 0;
+        QTest::newRow("negative") << -1;
     }
 
     void waitsForAResultThatComesLater()
     {
         // Each domain answers once, from a timer, long after apply()
         // returned: a pass, not "0 times".
-        FacetTestHost host = hostFor("slowresult");
+        QFETCH(int, timeoutMs);
+        FacetTestHost host = hostFor(QStringLiteral("slowresult"));
+        host.setResultTimeoutMs(timeoutMs);
         const QStringList problems = host.run();
         QVERIFY2(problems.isEmpty(), qPrintable(joined(problems)));
     }
