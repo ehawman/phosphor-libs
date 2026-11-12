@@ -251,7 +251,7 @@ private Q_SLOTS:
             << true << false << true << QStringLiteral("an earlier failure") << QStringLiteral("Mod is turned off");
     }
 
-    void theUnavailablePageBuildsWithoutWarnings()
+    void theModulePageBuildsWithoutWarnings()
     {
         QFETCH(bool, hasController);
         QFETCH(bool, failed);

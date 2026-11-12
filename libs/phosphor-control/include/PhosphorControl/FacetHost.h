@@ -35,7 +35,6 @@ class FacetContext;
 class FacetLoadRecord;
 class ISearchProvider;
 class SearchController;
-class PageController;
 class StagingDomain;
 
 /// Hosts Facet modules in an ApplicationController.
@@ -388,11 +387,6 @@ private:
     PhosphorConfig::IBackend*
     sharedConfigBackend(const QString& path,
                         const std::function<std::unique_ptr<PhosphorConfig::IBackend>(const QString&)>& create);
-    void resolveExtensions();
-    [[nodiscard]] QVariantList extensionsFor(const QString& pageId, const QString& slot) const;
-    FacetPlaceholderPage* placeholder(const QString& id);
-    [[nodiscard]] static bool canRetry(const Module& module);
-    void updateUnavailablePages(const Module& module);
     void ensureCategoryNode(const QString& categoryId);
     [[nodiscard]] qsizetype siblingSlot(const QString& parentId,
                                         const std::function<bool(const QString& siblingId)>& sortsAfter) const;
@@ -507,9 +501,8 @@ private:
     QHash<QString, std::shared_ptr<Module>> m_modules;
     QHash<QString, FacetCategoryMetadata> m_categories;
     QSet<QString> m_registeredCategoryNodes;
-    QHash<QString, FacetPlaceholderPage*> m_placeholders;
-    struct ActiveExtension;
-    QHash<QString, QList<std::shared_ptr<ActiveExtension>>> m_extensionsByPage;
+    /// Target page id → its active extensions, sorted as extensionsOn() says.
+    QHash<QString, QList<ActiveExtension>> m_extensionsByPage;
     QList<RefusedExtension> m_refusedExtensions;
     QSet<QString> m_warnedExtensions;
     /// The config backends modules share, and where they are made

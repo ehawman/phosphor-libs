@@ -167,16 +167,16 @@ bool FacetContext::registerExtension(const QString& localExtensionId, StagingDom
     return true;
 }
 
-void FacetContext::registerSearchProvider(ISearchProvider* provider)
+bool FacetContext::registerSearchProvider(ISearchProvider* provider)
 {
     if (!provider) {
         m_errors.append(QStringLiteral("registered a null search provider"));
-        return;
+        return false;
     }
     if (!m_metadata.searchProviders) {
         m_errors.append(
             QStringLiteral("registered a search provider without \"SearchProviders\": true in its metadata"));
-        return;
+        return false;
     }
     const bool registered = std::any_of(m_searchProviders.cbegin(), m_searchProviders.cend(),
                                         [provider](const SearchProviderRegistration& registration) {

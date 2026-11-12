@@ -408,6 +408,10 @@ QStringList FacetTestHost::run()
     };
     QList<Checked> domains;
     const std::optional<FacetModuleMetadata> metadata = host.metadata(moduleId);
+    if (!metadata) {
+        problems.append(QStringLiteral("module %1 has no metadata after it loaded").arg(moduleId));
+        return problems;
+    }
     problems.append(checkSearchProviders(host, moduleId, *metadata));
     const QString ownPrefix = moduleId + QLatin1Char(':');
     for (const FacetHost::RefusedExtension& refused : host.refusedExtensions()) {
@@ -418,7 +422,7 @@ QStringList FacetTestHost::run()
     if (!m_previousAnchorsPath.isEmpty()) {
         problems.append(checkAnchors(m_previousAnchorsPath, *metadata));
     }
-    QList<QPointer<StagingDomain>> domains;
+    const QStringList bound = host.boundPages(moduleId);
     for (const FacetPageMetadata& page : metadata->pages) {
         const QString scoped = FacetHost::pageId(moduleId, page.id);
         if (!bound.contains(scoped)) {

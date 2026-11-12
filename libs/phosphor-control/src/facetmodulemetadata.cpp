@@ -771,14 +771,14 @@ FacetModuleMetadata FacetModuleMetadata::parse(const QJsonObject& json, const QL
         }
         const FacetPageMetadata* const target = byId.value(entry.page);
         if (!target) {
-            problems.append(QStringLiteral("search entry %1 is on page %2, which the module does not declare")
-                                .arg(where, entry.page));
+            problems.append(
+                QStringLiteral("search entry %1 is on page %2, which the module does not declare").arg(at, entry.page));
             continue;
         }
         if (!target->anchors.contains(entry.anchor)) {
             problems.append(
                 QStringLiteral("search entry %1 names anchor %2, which page %3 does not list in \"Anchors\"")
-                    .arg(where, entry.anchor, entry.page));
+                    .arg(at, entry.anchor, entry.page));
             continue;
         }
         const QString baseTitle = object.value(QLatin1String("Title")).toString();
@@ -804,7 +804,13 @@ FacetModuleMetadata FacetModuleMetadata::parse(const QJsonObject& json, const QL
         searchKeys.insert(searchKey);
         metadata.search.append(entry);
     }
-    metadata.searchProviders = json.value(QLatin1String("SearchProviders")).toBool(false);
+    if (const auto providers = json.constFind(QLatin1String("SearchProviders")); providers != json.cend()) {
+        if (!providers->isBool()) {
+            problems.append(QStringLiteral("\"SearchProviders\" must be true or false"));
+        } else {
+            metadata.searchProviders = providers->toBool();
+        }
+    }
 
     if (errors) {
         errors->append(problems);

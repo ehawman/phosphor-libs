@@ -1212,18 +1212,31 @@ private Q_SLOTS:
         QVERIFY(!h.host->canRetry(QStringLiteral("nope")));
     }
 
-        // Its page says why, and offers the retry, which loads it.
-        PageController* const stand = h.registry()->controller(QStringLiteral("good:general"));
-        QVERIFY(stand->property("unavailableReason").toString().contains(QStringLiteral("stopped unexpectedly")));
-        QVERIFY(stand->property("retryable").toBool());
-        QSignalSpy bound(h.registry(), &PageRegistry::pageBound);
-        QVERIFY(QMetaObject::invokeMethod(stand, "retry"));
-        QCOMPARE(h.host->state(QStringLiteral("good")), FacetHost::ModuleState::Loaded);
-        QCOMPARE(bound.count(), 2);
-        QVERIFY(h.registry()->controller(QStringLiteral("good:general")) != stand);
+    void aModuleWhoseIdIsAnotherPageFails()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("child")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        auto* const appPage = new SimplePage(QStringLiteral("good"), &h.controller);
+        h.controller.registerPage(appPage, QString(), QStringLiteral("App Page"), QUrl(QStringLiteral("qrc:/app.qml")));
+        // Announced once, after start() has placed everything else.
+        QList<bool> childPlacedAtEachFailure;
+        PageRegistry* const registry = h.registry();
+        connect(h.host.get(), &FacetHost::moduleFailed, this, [&childPlacedAtEachFailure, registry] {
+            childPlacedAtEachFailure.append(registry->hasPage(QStringLiteral("child")));
+        });
+        h.host->start();
+        QCOMPARE(childPlacedAtEachFailure, QList<bool>{true});
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->stateReason(QStringLiteral("good")).contains(QStringLiteral("already the id")));
+        QCOMPARE(h.registry()->controller(QStringLiteral("good")), appPage);
+        // The module nested under it falls back to its category.
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("child")), FacetHost::categoryNodeId(QStringLiteral("apps")));
+        // Navigating to the app's page loads nothing.
+        h.controller.setCurrentPageId(QStringLiteral("good"));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Failed));
     }
 
-    void aPageWhoseModuleFailedSaysWhy()
+    void aModuleWhosePageIdIsTakenFails()
     {
         Harness h({QStringLiteral("good")});
         QVERIFY2(h.ok, qPrintable(h.error));
@@ -3099,6 +3112,7 @@ private Q_SLOTS:
     void searchLoadsModulesWithProvidersOnTheFirstQuery()
     {
         Harness h({QStringLiteral("providers"), QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
         SearchController search(&h.controller);
         attachSearch(h, search);
         h.host->start();

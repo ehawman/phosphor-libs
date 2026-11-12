@@ -36,9 +36,9 @@ struct PHOSPHORCONTROL_EXPORT FacetPageMetadata
     /// A category to put the page in directly, instead of under its module.
     /// Exclusive with `parent`.
     QString category;
-    /// Search terms for the page. FacetHost does not feed them to a
-    /// SearchController itself; a host that wants unloaded pages found by
-    /// them passes them to SearchController::setPageKeywords.
+    /// Search terms for the page. FacetHost passes them, with the module's
+    /// own keywords, to its SearchController (FacetHost::setSearchController),
+    /// so the page is found before its module loads.
     QStringList keywords;
     /// The page's simple/advanced tier.
     PageRegistry::PageVisibility visibility = PageRegistry::PageVisibility::Always;
@@ -48,10 +48,10 @@ struct PHOSPHORCONTROL_EXPORT FacetPageMetadata
     /// `<module>:<page>`. Empty for none. See PageRegistry::Entry.
     QString counterpart;
     /// The page's section anchors: the names its QML reveals for a deep link
-    /// (`<page>#<anchor>`, ApplicationController::setPendingAnchor). Facet reads
-    /// them only for slots: every anchor is also a place other modules can add
-    /// a section, `before:<anchor>` and `after:<anchor>`, which the page's QML
-    /// places with a FacetSlot next to the anchored section.
+    /// (`<page>#<anchor>`, ApplicationController::setPendingAnchor). A search
+    /// entry lands on one, and every anchor is also a place other modules can
+    /// add a section, `before:<anchor>` and `after:<anchor>`, which the page's
+    /// QML places with a FacetSlot next to the anchored section.
     QStringList anchors;
 };
 
@@ -87,8 +87,8 @@ struct PHOSPHORCONTROL_EXPORT FacetExtensionMetadata
     /// The version of the slot the extension was built for.
     int targetVersion = 1;
     QString name;
-    /// Search terms for the section. Like FacetPageMetadata::keywords, FacetHost
-    /// does not feed them to a SearchController itself.
+    /// Search terms for the section, which FacetHost indexes while the
+    /// extension is active.
     QStringList keywords;
     int order = 0;
 };

@@ -111,7 +111,12 @@ set(PHOSPHOR_CONTROL_STAGING_DIR ${CMAKE_CURRENT_BINARY_DIR}/facet-staging)
 file(MAKE_DIRECTORY ${PHOSPHOR_CONTROL_STAGING_DIR})
 set(phosphorcontrol_fixture_targets "")
 
-# phosphorcontrol_add_fake_module(<variant> MODE <n> METADATA <json> [TS_FILES <ts>...] [INVALID])
+# phosphorcontrol_add_fake_module(<variant> MODE <n> METADATA <json> [SOURCE <file>]
+#                                [TS_FILES <ts>...] [INVALID])
+#
+# SOURCE replaces fake_module/fakemodule.cpp, for a fixture that is not a
+# FakeFacetModule at all.
+#
 # The metadata goes through phosphor_add_facet_module_metadata like a real
 # module's, with TS_FILES as its translations. INVALID lets it through when it
 # is invalid on purpose.
@@ -136,7 +141,20 @@ set(phosphorcontrol_fixture_targets "")
 # bound PLT slot and only the eager bind PluginCatalog::load asks for reports
 # it. Without -fplt a -fno-plt in CXXFLAGS would bind it at dlopen anyway.
 function(phosphorcontrol_add_fake_module variant)
-    cmake_parse_arguments(ARG "INVALID" "MODE;METADATA" "TS_FILES" ${ARGN})
+    cmake_parse_arguments(ARG "INVALID" "MODE;METADATA;SOURCE" "TS_FILES" ${ARGN})
+    if(DEFINED ARG_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "phosphorcontrol_add_fake_module(${variant}): unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
+    endif()
+    if(NOT DEFINED ARG_SOURCE)
+        set(ARG_SOURCE fake_module/fakemodule.cpp)
+    endif()
+    if(NOT DEFINED ARG_MODE OR NOT ARG_MODE MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "phosphorcontrol_add_fake_module(${variant}): MODE must be a number, see fakemodule.cpp")
+    endif()
+    if(NOT DEFINED ARG_METADATA)
+        message(FATAL_ERROR "phosphorcontrol_add_fake_module(${variant}): METADATA is required")
+    endif()
     set(target phosphor_control_fixture_${variant})
     set(configDir ${CMAKE_CURRENT_BINARY_DIR}/fixture-config/${variant})
     set(FAKE_MODE ${ARG_MODE})
@@ -446,7 +464,7 @@ phosphorcontrol_add_fake_module(providerstwo MODE 45 METADATA
     "{ \"Id\": \"providerstwo\", \"ApiVersion\": 1, \"Name\": \"Providers Two\", \"SearchProviders\": true,${_provider_pages} }")
 phosphorcontrol_add_fake_module(strayprovider MODE 46 METADATA
     "{ \"Id\": \"strayprovider\", \"ApiVersion\": 1, \"Name\": \"Stray\", \"SearchProviders\": true,${_provider_pages} }")
-phosphorcontrol_add_fake_module(undeclaredprovider MODE 9 METADATA
+phosphorcontrol_add_fake_module(undeclaredprovider MODE 45 METADATA
     "{ \"Id\": \"undeclaredprovider\", \"ApiVersion\": 1, \"Name\": \"Undeclared\",${_provider_pages} }")
 phosphorcontrol_add_fake_module(providersbroken MODE 47 METADATA
     "{ \"Id\": \"providersbroken\", \"ApiVersion\": 1, \"Name\": \"Providers Broken\", \"SearchProviders\": true,${_provider_pages} }")
@@ -477,12 +495,20 @@ target_compile_definitions(test_facet_test_host PRIVATE
     PHOSPHOR_CONTROL_GOODNEXT_ANCHORS="$<TARGET_PROPERTY:phosphor_control_fixture_goodnext,FACET_ANCHORS_FILE>")
 
 # FacetSlot and FacetExtensionFrame, through the static org.phosphor.control
-# module the in-tree apps link.
-phosphorcontrol_add_test(test_facet_slot)
-target_link_libraries(test_facet_slot PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin Qt6::Quick)
-phosphorcontrol_add_test(test_page_host)
-target_link_libraries(test_page_host PRIVATE
-    PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+# module the in-tree apps link. They import org.kde.kirigami, and so does
+# PageHost, so those tests need Kirigami's QML module at run time and are left
+# out without it.
+find_package(KF6Kirigami QUIET)
+if(KF6Kirigami_FOUND)
+    phosphorcontrol_add_test(test_facet_slot)
+    target_link_libraries(test_facet_slot PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin
+                                                  Qt6::Quick)
+    phosphorcontrol_add_test(test_page_host)
+    target_link_libraries(test_page_host PRIVATE
+        PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+else()
+    message(STATUS "phosphor-control: KF6 Kirigami not found, so test_facet_slot and test_page_host are not built")
+endif()
 foreach(test test_facet_host test_facet_test_host)
     target_compile_definitions(${test} PRIVATE
         PHOSPHOR_CONTROL_FIXTURE_DIR="${PHOSPHOR_CONTROL_FIXTURE_DIR}"

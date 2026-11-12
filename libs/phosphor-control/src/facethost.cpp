@@ -9,11 +9,12 @@
 #include "PhosphorControl/ApplicationController.h"
 #include "PhosphorControl/FacetContext.h"
 #include "PhosphorControl/FacetModule.h"
+#include "PhosphorControl/ISearchProvider.h"
 #include "PhosphorControl/PageController.h"
 #include "PhosphorControl/PageRegistry.h"
 #include "PhosphorControl/SearchController.h"
 #include "PhosphorControl/SearchEntry.h"
-#include "facetplaceholderpage_p.h"
+#include "PhosphorControl/StagingDomain.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -589,7 +590,6 @@ void FacetHost::start()
         qCWarning(lcFacetHost) << "FacetHost: another component answers extensionsFor, so no FacetSlot shows this "
                                   "host's sections, and search does not list them";
     }
-    indexExtensions();
     if (m_search) {
         for (const std::shared_ptr<Module>& module : std::as_const(parsed)) {
             indexModule(*module);
@@ -968,7 +968,9 @@ void FacetHost::ensureCategoryNode(const QString& categoryId)
     m_registeredCategoryNodes.insert(categoryId);
 }
 
-FacetPlaceholderPage* FacetHost::placeholder(const QString& id)
+bool FacetHost::registerPlaceholder(const QString& id, const QString& parentId, const QString& title,
+                                    const QString& icon, const QUrl& qmlSource, bool isCollapsible,
+                                    const Module* module, const FacetPageMetadata* page, qsizetype pageSlot)
 {
     PageRegistry::Entry entry;
     entry.id = id;
@@ -1015,28 +1017,7 @@ FacetPlaceholderPage* FacetHost::placeholder(const QString& id)
     return true;
 }
 
-bool FacetHost::canRetry(const Module& module)
-{
-    // A module that failed before binding anything can be tried again. One
-    // with invalid metadata has no placeholder pages to bind into, and one
-    // that bound pages keeps them: loading it twice would bind controllers
-    // into pages that already have them.
-    return module.state == ModuleState::DisabledAfterCrash
-        || (module.state == ModuleState::Failed && module.nodeRegistered && module.boundPages.isEmpty());
-}
-
-void FacetHost::updateUnavailablePages(const Module& module)
-{
-    const bool retryable = canRetry(module);
-    for (const FacetPageMetadata& page : module.metadata.pages) {
-        FacetPlaceholderPage* const placeholder = m_placeholders.value(pageId(module.metadata.id, page.id));
-        if (placeholder) {
-            placeholder->setUnavailable(module.reason, retryable);
-        }
-    }
-}
-
-void FacetHost::registerPlaceholders(Module& module)
+void FacetHost::placeModules(QList<std::shared_ptr<Module>> modules)
 {
     // Every page registered announces itself (pageRegistered), and a slot of
     // that can change the search query while a module has some of its pages
@@ -1361,7 +1342,6 @@ void FacetHost::registerPlaceholders(Module& module)
         }
         pending = waiting;
     }
-    updateUnavailablePages(module);
 }
 
 QString FacetHost::owningModule(const QString& pageId) const
@@ -1716,32 +1696,10 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
             errors.append(QStringLiteral("did not register extension %1").arg(extension.id));
         }
     }
-    module->domains = context.m_domains;
-    module->searchProviders = context.m_searchProviders;
-    if (!context.m_errors.isEmpty()) {
-        const QString reason = context.m_errors.join(QStringLiteral("; "));
-        setFailed(*module, reason);
-        return fail(reason);
-    }
-    module->state = ModuleState::Loaded;
-    module->reason.clear();
-
-    // Its sections join the pages they are added to: dirty mark, reset, and
-    // the pages' FacetSlots. Notified after the walk, since a slot handler
-    // may navigate and so change the extension map.
-    QStringList touched;
-    for (auto it = m_extensionsByPage.cbegin(); it != m_extensionsByPage.cend(); ++it) {
-        for (const auto& extension : it.value()) {
-            if (extension->moduleId != moduleId) {
-                continue;
-            }
-            const auto registered = module->extensions.constFind(extension->localId);
-            if (registered != module->extensions.cend() && registered->domain) {
-                m_controller->attachDomainToPage(registered->domain.data(), it.key());
-                if (!touched.contains(it.key())) {
-                    touched.append(it.key());
-                }
-            }
+    QSet<const PageController*> liveControllers;
+    for (const PageRegistry::Entry& entry : m_controller->registry()->allPagesRef()) {
+        if (entry.controller) {
+            liveControllers.insert(entry.controller.data());
         }
     }
     for (const auto& page : std::as_const(context.m_pages)) {
@@ -1873,9 +1831,11 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
 bool FacetHost::retryModule(const QString& moduleId, QString* errorString)
 {
     const std::shared_ptr<Module> module = m_modules.value(moduleId);
-    if (module && canRetry(*module)) {
-        module->state = ModuleState::Available;
-        module->reason.clear();
+    if (!module) {
+        if (errorString) {
+            *errorString = QStringLiteral("no module %1").arg(moduleId);
+        }
+        return false;
     }
     if (!canRetry(moduleId)) {
         return loadModule(moduleId, errorString);
@@ -2311,11 +2271,8 @@ QStringList FacetHost::extensionsOn(const QString& pageId) const
 
 void FacetHost::disableAfterCrash(Module& module)
 {
-    module.state = ModuleState::Failed;
-    module.reason = reason;
-    updateUnavailablePages(module);
-    qCWarning(lcFacetHost).noquote() << "FacetHost: module" << module.metadata.id << "failed:" << reason;
-    Q_EMIT moduleFailed(module.metadata.id, reason);
+    transition(module, ModuleState::DisabledAfterCrash,
+               QStringLiteral("it was loading when Facet last stopped unexpectedly"));
 }
 
 QStringList FacetHost::moduleIds() const

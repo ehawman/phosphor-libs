@@ -162,8 +162,6 @@ static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MO
 extern "C" Q_DECL_IMPORT int phosphor_control_test_missing_function();
 #endif
 
-#include <memory>
-
 namespace {
 
 // A thread that is never started, for an object that has to live in another
@@ -636,7 +634,7 @@ public:
             const auto& first = pages.first();
             SearchEntry entity;
             entity.kind = SearchEntry::Kind::Entity;
-            entity.pageId = FAKE_MODE == 9 ? context.pageId(first.id) : QStringLiteral("elsewhere:page");
+            entity.pageId = FAKE_MODE == 46 ? QStringLiteral("elsewhere:page") : context.pageId(first.id);
             entity.anchor = QStringLiteral("rule:42");
             entity.title = QStringLiteral("Dynamic entity");
             entries.append(entity);

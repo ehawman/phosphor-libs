@@ -114,7 +114,8 @@ private:
     QString m_modulePath;
     QStringList m_targetPaths;
     QString m_previousAnchorsPath;
-    int m_resultTimeoutMs = 2000;
+    QString m_stagingDirectory;
+    int m_resultTimeoutMs = DefaultResultTimeoutMs;
 };
 
 } // namespace PhosphorControl

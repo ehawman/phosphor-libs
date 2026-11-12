@@ -376,7 +376,7 @@ set(phosphorcontrol_qml_FILES
     qml/AboutPageShell.qml
     qml/FacetSlot.qml
     qml/FacetExtensionFrame.qml
-    qml/FacetUnavailablePage.qml
+    qml/FacetModulePage.qml
 )
 
 # JS helpers shared by the QML chrome, which imports them by relative

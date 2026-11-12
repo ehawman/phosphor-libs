@@ -483,8 +483,8 @@ private Q_SLOTS:
 
     void parsesSearchEntries()
     {
-        QStringList errors;
-        const FacetModuleMetadata metadata = FacetModuleMetadata::parse(json(R"({
+        QJsonObject object;
+        QVERIFY(json(R"({
             "Id": "m", "Name": "M", "SearchProviders": true,
             "Pages": [ { "Id": "p", "Name": "P", "Anchors": ["speed", "size"] },
                        { "Id": "q", "Name": "Q", "Anchors": ["speed"] } ],
@@ -498,6 +498,7 @@ private Q_SLOTS:
         const FacetModuleMetadata metadata =
             FacetModuleMetadata::parse(object, QLocale(QStringLiteral("de_DE")), &errors, &warnings);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
         QVERIFY(metadata.searchProviders);
         QCOMPARE(metadata.search.size(), 3);
         const FacetSearchEntryMetadata& speed = metadata.search.at(0);
