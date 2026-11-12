@@ -42,6 +42,14 @@ const QString DefaultCategory = QStringLiteral("apps");
 // Facet restarts.
 const QString PageNotPlaced = QStringLiteral("a page of it could not take its place in the sidebar");
 
+// The reason for a module the catalog stopped offering (withdrawModule).
+const QString FileRemoved = QStringLiteral("its file was removed or is no longer accepted");
+
+// The reason for a module whose file now carries other metadata than its
+// placeholders were built from.
+const QString MetadataChanged =
+    QStringLiteral("its metadata changed on disk after Facet started, so it can be used only after a restart");
+
 // The categories every Facet has. Their names are marked for extraction here
 // and translated when start() builds the sidebar, through whatever
 // translators the application has installed by then.
@@ -176,7 +184,8 @@ struct FacetHost::Module
     /// Its extensions are then inactive, as if it were not installed.
     bool installed = true;
     QStringList boundPages;
-    /// Its headless domains.
+    /// Its headless domains, in the order it registered them. One deleted
+    /// while it loaded, or refused by the application, is a null entry.
     QList<QPointer<StagingDomain>> domains;
     /// Its search providers, kept when it loaded. One that is a QObject and
     /// was deleted since is skipped.
@@ -505,7 +514,12 @@ void FacetHost::start()
     }
     m_started = true;
     m_starting = true;
-    m_collator = QCollator(m_locale);
+    // QLocale() as it is now, not as it was when the host was made: the
+    // application may set the default locale in between.
+    if (!m_locale) {
+        m_locale = QLocale();
+    }
+    m_collator = QCollator(*m_locale);
 
     for (const BaseCategory& base : BaseCategories) {
         const QString id = QString::fromLatin1(base.id);
@@ -626,7 +640,8 @@ std::shared_ptr<FacetHost::Module> FacetHost::parseModule(const QString& moduleI
     module->rawMetadata = plugin->metaData;
     QStringList errors;
     QStringList warnings;
-    module->metadata = FacetModuleMetadata::parse(plugin->metaData, m_locale, &errors, &warnings);
+    // Only from start() on, which has fixed the locale.
+    module->metadata = FacetModuleMetadata::parse(plugin->metaData, *m_locale, &errors, &warnings);
     for (const QString& warning : std::as_const(warnings)) {
         qCInfo(lcFacetHost).noquote() << "FacetHost: module" << moduleId << "metadata:" << warning;
     }
@@ -661,7 +676,7 @@ void FacetHost::mergeCategories(const Module& module)
     }
 }
 
-void FacetHost::addModule(const QString& moduleId, bool offeredAgain)
+void FacetHost::addModule(const QString& moduleId, const Module* previous)
 {
     const std::shared_ptr<Module> module = parseModule(moduleId);
     if (!module) {
@@ -669,26 +684,41 @@ void FacetHost::addModule(const QString& moduleId, bool offeredAgain)
     }
     m_modules.insert(moduleId, module);
     if (module->state == ModuleState::Failed) {
-        Q_EMIT moduleStateChanged(moduleId, module->state);
-        Q_EMIT moduleFailed(moduleId, module->reason);
+        // Offered again and broken the same way: nothing changed, so nothing
+        // is announced.
+        const bool unchanged = previous && previous->state == module->state && previous->reason == module->reason
+            && previous->retryable == module->retryable;
+        if (!unchanged) {
+            Q_EMIT moduleStateChanged(moduleId, module->state);
+            Q_EMIT moduleFailed(moduleId, module->reason);
+        }
         // Installed, though not placed: an extension aimed at it is refused
         // from now on, where one aimed at a module that is not installed is
         // only inactive.
         updateExtensions();
         return;
     }
+    // A new module starts Available, which is not announced. One offered
+    // again stays as it was last announced until placing it says otherwise,
+    // so transition() announces only a real change: failing to place it for
+    // the same reason as before says nothing.
+    if (previous) {
+        module->state = previous->state;
+        module->reason = previous->reason;
+        module->retryable = previous->retryable;
+    }
+    const quint64 transitions = module->transitions;
     placeModules({module});
     indexModule(*module);
-    if (module->state == ModuleState::Available && m_loadRecord->isDisabled(moduleId)) {
-        disableAfterCrash(*module);
-    }
     // Its static search entries join the index (ModuleSearch), before anyone
     // hears of it.
     invalidateSearch();
-    // A new module starts Available, which is not announced. One offered
-    // again was Failed until now (onPluginAdded), so for it this is a change.
-    if (offeredAgain && module->state == ModuleState::Available) {
-        Q_EMIT moduleStateChanged(moduleId, ModuleState::Available);
+    // Placed: its node is up, and nothing failed it on the way.
+    const bool placed = module->nodeRegistered && module->transitions == transitions;
+    if (placed && m_loadRecord->isDisabled(moduleId)) {
+        disableAfterCrash(*module);
+    } else if (placed && previous) {
+        transition(*module, ModuleState::Available, QString());
     }
 
     // The new module can be the target that makes another module's extension
@@ -709,6 +739,19 @@ void FacetHost::onPluginAdded(const QString& moduleId)
         addModule(moduleId);
         return;
     }
+    if (existing->state == ModuleState::Available || existing->state == ModuleState::DisabledAfterCrash) {
+        // Its file changed on disk while its library was not loaded. With the
+        // same metadata the next load maps the new file, which fits the
+        // placeholders. With other metadata it never can, so it fails now,
+        // without mapping a library whose pages do not match the sidebar. A
+        // load in progress checks the file it maps itself.
+        const std::optional<PhosphorRegistry::PluginMetadata> plugin = m_catalog->plugin(moduleId);
+        if (moduleId != m_loadingModule && plugin && plugin->metaData != existing->rawMetadata) {
+            transition(*existing, ModuleState::Failed, MetadataChanged, false);
+        }
+        return;
+    }
+    // A loaded plugin is never offered again (PluginCatalog keeps its code).
     if (existing->state != ModuleState::Failed) {
         return;
     }
@@ -736,7 +779,7 @@ void FacetHost::onPluginAdded(const QString& moduleId)
         // guard resolves them instead, for the extensions that aimed at the
         // module.
         m_modules.remove(moduleId);
-        addModule(moduleId, true);
+        addModule(moduleId, existing.get());
         if (m_modules.contains(moduleId)) {
             updateOnceSettled.dismiss();
         }
@@ -782,10 +825,7 @@ void FacetHost::onPluginAdded(const QString& moduleId)
             transition(*existing, ModuleState::Available, QString());
         }
     } else {
-        transition(*existing, ModuleState::Failed,
-                   QStringLiteral("its metadata changed on disk after Facet started, so it can be used only after a "
-                                  "restart"),
-                   false);
+        transition(*existing, ModuleState::Failed, MetadataChanged, false);
     }
 }
 
@@ -803,15 +843,32 @@ void FacetHost::onPluginRemoved(const QString& moduleId)
                                       << "was removed; it keeps running the code it loaded until Facet restarts";
         return;
     }
+    if (moduleId == m_loadingModule) {
+        // A rescan reached while the module's code runs in its load (a
+        // nested event loop in registerInto). Its library is mapped, and the
+        // load settles its state: failing it here would be overwritten by a
+        // load that succeeds, which would then run with its extensions
+        // inactive. A load that fails leaves it Failed, and a retry finds it
+        // withdrawn (loadModule).
+        qCInfo(lcFacetHost).noquote() << "FacetHost: module" << moduleId
+                                      << "was removed while it loaded; the load goes on, and what it loads keeps "
+                                         "running until Facet restarts";
+        return;
+    }
+    withdrawModule(*module);
+}
+
+void FacetHost::withdrawModule(Module& module)
+{
     // Its sections leave the pages they extend, and the extensions aimed at
     // its pages go quiet, as for a module that was never installed. Done
     // before the transition, so the pages are not told about an error card
     // for a section that is about to go.
-    if (module->installed) {
-        module->installed = false;
+    if (module.installed) {
+        module.installed = false;
         updateExtensions();
     }
-    transition(*module, ModuleState::Failed, QStringLiteral("its file was removed or is no longer accepted"), false);
+    transition(module, ModuleState::Failed, FileRemoved, false);
 }
 
 bool FacetHost::moduleSortsBefore(const Module& a, const Module& b) const
@@ -969,16 +1026,306 @@ void FacetHost::registerPlaceholders(Module& module)
                 taken = pageId(metadata.id, page.id);
             }
         }
-        const QString scoped = pageId(metadata.id, page.id);
-        FacetPlaceholderPage* const stand = placeholder(scoped);
-        stand->setRetry([this, moduleId = metadata.id]() {
-            QString error;
-            if (!retryModule(moduleId, &error)) {
-                qCWarning(lcFacetHost).noquote() << "FacetHost: retrying module" << moduleId << "failed -" << error;
+        if (!taken.isEmpty()) {
+            transition(**it, ModuleState::Failed,
+                       QStringLiteral("%1 is already the id of another page in the sidebar").arg(taken), false);
+            it = modules.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    QHash<QString, Module*> batch;
+    for (const auto& module : std::as_const(modules)) {
+        batch.insert(module->metadata.id, module.get());
+    }
+
+    // Nesting: a module goes under the module it names as its parent when
+    // that module is placed already or is placed now; otherwise under its
+    // category.
+    for (const auto& module : std::as_const(modules)) {
+        const QString& parent = module->metadata.parent;
+        module->nodeParent.clear();
+        if (parent.isEmpty()) {
+            continue;
+        }
+        const std::shared_ptr<Module> target = m_modules.value(parent);
+        if (batch.contains(parent) || (target && target->nodeRegistered)) {
+            module->nodeParent = parent;
+        } else {
+            qCInfo(lcFacetHost).noquote() << "FacetHost: module" << module->metadata.id << "nests under" << parent
+                                          << "which is not available; it goes under its category";
+        }
+    }
+    // Break nesting cycles, and only them. In each cycle, the member that
+    // sorts first goes under its category, and the rest stay nested.
+    {
+        QHash<const Module*, int> rank;
+        for (qsizetype i = 0; i < modules.size(); ++i) {
+            rank.insert(modules.at(i).get(), int(i));
+        }
+        enum Mark {
+            Unvisited,
+            OnPath,
+            Done
+        };
+        QHash<const Module*, Mark> mark;
+        for (const auto& start : std::as_const(modules)) {
+            QList<Module*> path;
+            Module* cursor = start.get();
+            while (cursor && mark.value(cursor, Unvisited) == Unvisited) {
+                mark.insert(cursor, OnPath);
+                path.append(cursor);
+                cursor = batch.value(cursor->nodeParent, nullptr);
             }
-        });
-        m_controller->registerPage(stand, parent, page.name, UnavailablePageUrl, page.icon,
-                                   hasChildren.contains(page.id));
+            if (cursor && mark.value(cursor) == OnPath) {
+                const QList<Module*> cycle = path.mid(path.indexOf(cursor));
+                Module* const breaker = *std::min_element(cycle.cbegin(), cycle.cend(), [&rank](auto* a, auto* b) {
+                    return rank.value(a) < rank.value(b);
+                });
+                qCInfo(lcFacetHost).noquote() << "FacetHost: module" << breaker->metadata.id
+                                              << "is in a nesting cycle; it goes under its category";
+                breaker->nodeParent.clear();
+            }
+            for (Module* visited : std::as_const(path)) {
+                mark.insert(visited, Done);
+            }
+        }
+    }
+
+    // Categories: a module under a category uses it, and so does a page
+    // placed in a category directly.
+    struct ForeignRoot
+    {
+        Module* module;
+        qsizetype pageIndex;
+    };
+    QList<ForeignRoot> foreignRoots;
+    QHash<const Module*, QSet<QString>> foreignPages;
+    QSet<QString> usedCategories;
+    for (const auto& module : std::as_const(modules)) {
+        module->category.clear();
+        if (module->nodeParent.isEmpty()) {
+            QString category = module->metadata.category.isEmpty() ? DefaultCategory : module->metadata.category;
+            if (!m_categories.contains(category)) {
+                qCInfo(lcFacetHost).noquote() << "FacetHost: module" << module->metadata.id << "names unknown category"
+                                              << category << "- it goes under" << DefaultCategory;
+                category = DefaultCategory;
+            }
+            module->category = category;
+            usedCategories.insert(category);
+        }
+        // A page is foreign when it is placed outside its module: in a
+        // category, or under another module's page. Its local descendants
+        // go with it. The rest are registered under the module node.
+        QSet<QString>& foreign = foreignPages[module.get()];
+        const QList<FacetPageMetadata>& pages = module->metadata.pages;
+        for (qsizetype i = 0; i < pages.size(); ++i) {
+            const FacetPageMetadata& page = pages.at(i);
+            const bool crossModule = page.parent.contains(QLatin1Char(':'));
+            bool inCategory = !page.category.isEmpty();
+            if (inCategory && !m_categories.contains(page.category)) {
+                qCInfo(lcFacetHost).noquote()
+                    << "FacetHost: page" << pageId(module->metadata.id, page.id) << "names unknown category"
+                    << page.category << "- it stays under its module";
+                inCategory = false;
+            }
+            if (inCategory || crossModule) {
+                foreign.insert(page.id);
+                foreignRoots.append(ForeignRoot{module.get(), i});
+                if (inCategory) {
+                    usedCategories.insert(page.category);
+                }
+            } else if (!page.parent.isEmpty() && foreign.contains(page.parent)) {
+                foreign.insert(page.id);
+            }
+        }
+    }
+    QList<FacetCategoryMetadata> categories;
+    for (const QString& id : std::as_const(usedCategories)) {
+        categories.append(m_categories.value(id));
+    }
+    std::sort(categories.begin(), categories.end(), [this](const auto& a, const auto& b) {
+        return categorySortsBefore(a, b);
+    });
+    for (const FacetCategoryMetadata& category : std::as_const(categories)) {
+        ensureCategoryNode(category.id);
+    }
+
+    // Module nodes and their own pages, pre-order: a module's node, its
+    // pages in declaration order, then the modules nested under it. Every
+    // parent therefore exists before its children, and siblings keep their
+    // sort order.
+    // A module whose node or one of whose pages could not be registered never
+    // loads: binding it would bind into placeholders that are missing. The
+    // modules nested under a node that is missing go with it.
+    const std::function<void(Module&, const QString&)> failTree = [&](Module& module, const QString& reason) {
+        transition(module, ModuleState::Failed, reason, false);
+        for (const auto& child : std::as_const(modules)) {
+            if (child->nodeParent == module.metadata.id && !child->nodeRegistered) {
+                failTree(*child, QStringLiteral("its parent module %1 could not be placed").arg(module.metadata.id));
+            }
+        }
+    };
+    const std::function<void(Module&)> placeTree = [&](Module& module) {
+        const QString parent = module.nodeParent.isEmpty() ? categoryNodeId(module.category) : module.nodeParent;
+        if (!registerPlaceholder(module.metadata.id, parent, module.metadata.name, module.metadata.icon, QUrl(), true,
+                                 &module, nullptr)) {
+            failTree(module, QStringLiteral("its node could not take its place in the sidebar"));
+            return;
+        }
+        module.nodeRegistered = true;
+        const QSet<QString>& foreign = foreignPages.value(&module);
+        for (const FacetPageMetadata& page : std::as_const(module.metadata.pages)) {
+            if (foreign.contains(page.id)) {
+                continue;
+            }
+            const QString pageParent =
+                page.parent.isEmpty() ? module.metadata.id : pageId(module.metadata.id, page.parent);
+            if (!registerPlaceholder(pageId(module.metadata.id, page.id), pageParent, page.name, page.icon,
+                                     placeholderPageSource(), false, &module, &page)) {
+                transition(module, ModuleState::Failed, PageNotPlaced, false);
+            }
+        }
+        for (const auto& child : std::as_const(modules)) {
+            if (child->nodeParent == module.metadata.id) {
+                placeTree(*child);
+            }
+        }
+    };
+    for (const auto& module : std::as_const(modules)) {
+        if (!batch.contains(module->nodeParent)) {
+            placeTree(*module);
+        }
+    }
+
+    // Pages placed outside their module, now that every module's own pages
+    // exist. A page under another module's page waits for that page when it
+    // is itself placed outside its module, so the order modules were found
+    // in does not decide where a page lands. A target that never appears
+    // (its module is not installed, failed, or does not declare it) leaves
+    // the page under its own module.
+    // The scoped ids of foreign pages already tried, placed or not, so a page
+    // waiting on one of them stops waiting once it has been tried.
+    QSet<QString> attempted;
+    // The index in @p waiting of the page to break a cycle at, when every
+    // page there waits on the page of another there: the first, in sort
+    // order, of the pages on the cycle that following those waits from the
+    // first page runs into. A page that only waits on the cycle is never the
+    // one cut loose.
+    const auto cycleBreaker = [](const QList<ForeignRoot>& waiting) -> qsizetype {
+        // Each page waited on, by scoped id, to the root whose subtree
+        // holds it: the root, and its local descendants that follow it.
+        QHash<QString, qsizetype> holder;
+        for (qsizetype i = 0; i < waiting.size(); ++i) {
+            const ForeignRoot& root = waiting.at(i);
+            const QList<FacetPageMetadata>& pages = root.module->metadata.pages;
+            QSet<QString> subtree{pages.at(root.pageIndex).id};
+            holder.insert(pageId(root.module->metadata.id, pages.at(root.pageIndex).id), i);
+            for (qsizetype p = root.pageIndex + 1; p < pages.size() && subtree.contains(pages.at(p).parent); ++p) {
+                subtree.insert(pages.at(p).id);
+                holder.insert(pageId(root.module->metadata.id, pages.at(p).id), i);
+            }
+        }
+        QList<qsizetype> path;
+        qsizetype at = 0;
+        while (!path.contains(at)) {
+            path.append(at);
+            const ForeignRoot& root = waiting.at(at);
+            const qsizetype next = holder.value(root.module->metadata.pages.at(root.pageIndex).parent, -1);
+            if (next < 0) {
+                // Unreachable while every page waits on one held here.
+                return at;
+            }
+            at = next;
+        }
+        const QList<qsizetype> cycle = path.mid(path.indexOf(at));
+        return *std::min_element(cycle.cbegin(), cycle.cend());
+    };
+    const auto placeForeign = [&](const ForeignRoot& root, const QString& parent) {
+        Module& module = *root.module;
+        const QList<FacetPageMetadata>& pages = module.metadata.pages;
+        const FacetPageMetadata& rootPage = pages.at(root.pageIndex);
+        // A page that falls back under its own module goes after the
+        // module's other pages and before the modules nested under it, like
+        // the module's own pages.
+        qsizetype slot = -1;
+        if (parent == module.metadata.id) {
+            slot = siblingSlot(parent, [this](const QString& siblingId) {
+                const std::shared_ptr<Module> other = m_modules.value(siblingId);
+                return other && other->nodeRegistered;
+            });
+        }
+        attempted.insert(pageId(module.metadata.id, rootPage.id));
+        bool placed = registerPlaceholder(pageId(module.metadata.id, rootPage.id), parent, rootPage.name, rootPage.icon,
+                                          placeholderPageSource(), false, &module, &rootPage, slot);
+        // The root's local descendants follow it in the pre-ordered list.
+        QSet<QString> subtree{rootPage.id};
+        for (qsizetype i = root.pageIndex + 1; i < pages.size(); ++i) {
+            const FacetPageMetadata& page = pages.at(i);
+            if (!subtree.contains(page.parent)) {
+                break;
+            }
+            subtree.insert(page.id);
+            attempted.insert(pageId(module.metadata.id, page.id));
+            placed = registerPlaceholder(pageId(module.metadata.id, page.id), pageId(module.metadata.id, page.parent),
+                                         page.name, page.icon, placeholderPageSource(), false, &module, &page)
+                && placed;
+        }
+        if (!placed) {
+            transition(module, ModuleState::Failed, PageNotPlaced, false);
+        }
+    };
+    QList<ForeignRoot> pending;
+    for (const ForeignRoot& root : std::as_const(foreignRoots)) {
+        if (root.module->nodeRegistered) {
+            pending.append(root);
+        }
+    }
+    while (!pending.isEmpty()) {
+        QList<ForeignRoot> waiting;
+        for (const ForeignRoot& root : std::as_const(pending)) {
+            const FacetPageMetadata& page = root.module->metadata.pages.at(root.pageIndex);
+            const QString scoped = pageId(root.module->metadata.id, page.id);
+            if (page.parent.isEmpty()) {
+                placeForeign(root, categoryNodeId(page.category));
+                continue;
+            }
+            if (registry->hasPage(page.parent)) {
+                placeForeign(root, page.parent);
+                continue;
+            }
+            const qsizetype colon = page.parent.indexOf(QLatin1Char(':'));
+            const QString targetModuleId = page.parent.left(colon);
+            const QString targetPage = page.parent.mid(colon + 1);
+            Module* const target = batch.value(targetModuleId, nullptr);
+            // Worth waiting for only while the target page is one placed
+            // outside its own module and not tried yet. A page of the
+            // target's own that is missing failed to register already.
+            if (target && target->nodeRegistered && foreignPages.value(target).contains(targetPage)
+                && !attempted.contains(page.parent)) {
+                waiting.append(root);
+                continue;
+            }
+            qCInfo(lcFacetHost).noquote() << "FacetHost: page" << scoped << "goes under" << page.parent
+                                          << "which is not available; it stays under its module";
+            placeForeign(root, root.module->metadata.id);
+        }
+        if (waiting.size() == pending.size()) {
+            // Nothing was placed, so every page left waits on a page of
+            // another that waits too, and following those waits goes round
+            // a cycle. The page that sorts first in that cycle stays under
+            // its module, and the next round places the rest of the cycle,
+            // and the pages that wait on it from outside, under their
+            // targets.
+            const qsizetype breaker = cycleBreaker(waiting);
+            const ForeignRoot root = waiting.takeAt(breaker);
+            const FacetPageMetadata& page = root.module->metadata.pages.at(root.pageIndex);
+            qCInfo(lcFacetHost).noquote()
+                << "FacetHost: page" << pageId(root.module->metadata.id, page.id) << "goes under" << page.parent
+                << "in a cycle of pages placed under each other; it stays under its module";
+            placeForeign(root, root.module->metadata.id);
+        }
+        pending = waiting;
     }
     updateUnavailablePages(module);
 }
@@ -1194,6 +1541,15 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
     if (!canLoadNow(moduleId, errorString)) {
         return false;
     }
+    // Not on offer: withdrawn in the scan being announced, whose
+    // pluginRemoved for it is still on its way (a slot of that scan's earlier
+    // announcements asked for it), or removed while its last load ran, which
+    // onPluginRemoved leaves to the load. It fails as the removal does, so
+    // that removal, when it comes, finds it so and announces nothing more.
+    if (!m_catalog->plugin(moduleId)) {
+        withdrawModule(*module);
+        return fail(FileRemoved);
+    }
     // Held until the module's state is settled, so a slot reached while its
     // code runs or its pages bind (pageBound, a navigation) cannot run its
     // registerInto again. Released just before the transition that announces
@@ -1221,7 +1577,11 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
     QObject* const root = m_catalog->load(moduleId, &loadError);
     if (!root) {
         finishLoading();
-        transition(*module, ModuleState::Failed, loadError);
+        // A library that did not load may load another time, once what it
+        // needs is installed. One that is mapped already failed because the
+        // root object it handed out was deleted since, and loading it again
+        // hands out the same deleted object.
+        transition(*module, ModuleState::Failed, loadError, !m_catalog->isLoaded(moduleId));
         return failedWith(loadError);
     }
     auto* const facetModule = qobject_cast<IFacetModule*>(root);
@@ -1233,12 +1593,13 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
     }
     // The placeholders were built from the metadata read at start(). Code
     // loaded from a file that changed since then expects other pages, and
-    // binding it would half-match them.
+    // binding it would half-match them. PluginCatalog::load offers what it
+    // has just loaded, so the plugin is on offer here. Were it not, it fails
+    // as its removal does, which then announces nothing more.
     const std::optional<PhosphorRegistry::PluginMetadata> offered = m_catalog->plugin(moduleId);
     if (!offered || offered->metaData != module->rawMetadata) {
         finishLoading();
-        const QString reason =
-            QStringLiteral("its metadata changed on disk after Facet started, so it can be used only after a restart");
+        const QString reason = offered ? MetadataChanged : FileRemoved;
         transition(*module, ModuleState::Failed, reason, false);
         return failedWith(reason);
     }
@@ -1312,6 +1673,20 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
         transition(*module, ModuleState::Failed, reason);
         return failedWith(reason);
     }
+    // context.m_domains holds the extensions' domains too, for the checks
+    // above. The headless ones are told apart now, while the checks have
+    // just found every one alive: module code run from here on can delete
+    // one, and a deleted one could no longer be told from a section's.
+    QSet<const StagingDomain*> extensionDomains;
+    for (const auto& extension : std::as_const(context.m_extensions)) {
+        extensionDomains.insert(extension.domain.data());
+    }
+    QList<QPointer<StagingDomain>> headless;
+    for (const QPointer<StagingDomain>& domain : std::as_const(context.m_domains)) {
+        if (!extensionDomains.contains(domain.data())) {
+            headless.append(domain);
+        }
+    }
     // Each search provider is asked for its entries once now, while the load
     // record names the module, so one that crashes the first time it is asked
     // disables the module at the next start, as a crash in registerInto does.
@@ -1332,17 +1707,16 @@ bool FacetHost::loadModule(const QString& moduleId, QString* errorString)
     // slot), so a domain or controller the checks above found alive can be
     // gone by the time it is used. Each use checks again.
     //
-    // context.m_domains holds the extensions' domains too, for the checks
-    // above. Those join Apply only once their section is shown
-    // (attachExtensions), so a section that is never shown never marks the
-    // application dirty.
-    QSet<const StagingDomain*> extensionDomains;
-    for (const auto& extension : std::as_const(context.m_extensions)) {
-        extensionDomains.insert(extension.domain.data());
-    }
-    for (const QPointer<StagingDomain>& domain : std::as_const(context.m_domains)) {
-        if (domain && !extensionDomains.contains(domain.data()) && m_controller->registerDomain(domain.data())) {
+    // The headless domains join Apply now. The extensions' domains join only
+    // once their section is shown (attachExtensions), so a section that is
+    // never shown never marks the application dirty. A headless domain that
+    // is gone by now, or that the application refused, keeps its place as a
+    // null entry, so moduleDomains() shows it went.
+    for (const QPointer<StagingDomain>& domain : std::as_const(headless)) {
+        if (domain && m_controller->registerDomain(domain.data())) {
             module->domains.append(domain);
+        } else {
+            module->domains.append(QPointer<StagingDomain>());
         }
     }
     for (const auto& extension : std::as_const(context.m_extensions)) {
@@ -1418,8 +1792,13 @@ bool FacetHost::retryModule(const QString& moduleId, QString* errorString)
     if (!canLoadNow(moduleId, errorString)) {
         return false;
     }
-    if (module->state == ModuleState::DisabledAfterCrash) {
-        m_loadRecord->enable(moduleId);
+    // Retried all the same when the record cannot be written: the user asked
+    // for it, and the module is on screen. Only the next start may disable
+    // it again, unless a later write of the record succeeds.
+    if (module->state == ModuleState::DisabledAfterCrash && !m_loadRecord->enable(moduleId)) {
+        qCWarning(lcFacetHost).noquote() << "FacetHost: module" << moduleId
+                                         << "is retried, but the load record could not be written, so the next start "
+                                            "may disable it again";
     }
     transition(*module, ModuleState::Available, QString());
     return loadModule(moduleId, errorString);
@@ -1882,9 +2261,7 @@ QList<StagingDomain*> FacetHost::moduleDomains(const QString& moduleId) const
     const std::shared_ptr<Module> module = m_modules.value(moduleId);
     if (module) {
         for (const QPointer<StagingDomain>& domain : module->domains) {
-            if (domain) {
-                domains.append(domain.data());
-            }
+            domains.append(domain.data());
         }
     }
     return domains;
