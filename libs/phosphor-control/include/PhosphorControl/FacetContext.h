@@ -87,18 +87,53 @@ public:
     /// is empty, invalid or relative.
     bool registerExtension(const QString& localExtensionId, StagingDomain* domain, const QUrl& qmlSource);
 
+    /// Makes the backend of a config file. @p path is the file to open, which
+    /// is the file the module named but not always the string it passed:
+    /// symbolic links are followed and `.` and `..` are resolved, so every
+    /// spelling of one file arrives here as the same path. A host that
+    /// redirects config files (FacetHost::setConfigRedirect, as FacetTestHost
+    /// does) passes that path moved under its redirect directory.
     using ConfigBackendFactory = std::function<std::unique_ptr<PhosphorConfig::IBackend>(const QString& path)>;
-    /// The config backend for the file at @p path, shared by every module
-    /// that opens the same file, so one Apply writes each module's keys into
-    /// one in-memory document and no module overwrites another's. The first
-    /// module to open a file creates its backend with @p create; later ones
-    /// get that backend and @p create is not called, so modules sharing a
-    /// file must set its backend up alike. Each module wraps the backend in
-    /// its own PhosphorConfig::Store or settings object.
+    /// The config backend for the file at @p path, an absolute path, shared
+    /// by every module that opens the same file, so one Apply writes each
+    /// module's keys into one in-memory document and no module overwrites
+    /// another's. Two paths name the same file when they lead to it through
+    /// symbolic links, `.` or `..`, whether or not the file or its directory
+    /// exists yet. The first module to open a file creates its backend with
+    /// @p create; later ones get that backend and @p create is not called, so
+    /// modules sharing a file must set its backend up alike. Each module
+    /// wraps the backend in its own PhosphorConfig::Store or settings object.
     ///
-    /// The backend lives as long as the FacetHost. Do not use it from a
-    /// destructor. Returns null, and records a module error, when @p path is
-    /// not absolute or @p create returns null.
+    /// Sharing asks this of the modules:
+    /// - Every Store on the backend must be given the same path resolver
+    ///   object (PhosphorConfig::Schema::pathResolver is compared by pointer,
+    ///   so an equal copy counts as another) and the same version stamp, key
+    ///   and version. The first Store's stand, and what a later Store brings
+    ///   instead is ignored, with a warning. A Store's migrations run on the
+    ///   whole document, and write it to the file when they raise its version.
+    /// - A PhosphorConfig::JsonBackend allows one live group (IGroup) at a
+    ///   time, whichever module holds it. A second one asserts in a debug
+    ///   build and is read-only in a release build, so its writes are lost.
+    ///   Open a group, use it and let it go without running other modules'
+    ///   code in between.
+    /// - sync(), commit() and reparseConfiguration() act on the whole
+    ///   document. A write also saves what the other modules have not saved
+    ///   yet, and a reparse drops it.
+    ///
+    /// The backend lives as long as the ApplicationController, which owns it,
+    /// so a domain can still be applied through it after the FacetHost is
+    /// gone. It does not outlive the module's own objects, though. The
+    /// controller destroys the backends first and the page controllers and
+    /// domains it adopted from modules after them, and an object parented to
+    /// the module's root lives until the process ends. So do not use the
+    /// backend from a destructor, and do not keep one of its groups (IGroup)
+    /// in a member: a PhosphorConfig::JsonBackend group reaches into its
+    /// backend when it is destroyed.
+    ///
+    /// Returns null, and records a module error, when @p path is not
+    /// absolute or @p create returns null. The same goes for a @p path that
+    /// starts with `:` (a Qt resource, which cannot be written) or that names
+    /// no file because it ends in a separator, `.` or `..`.
     PhosphorConfig::IBackend* configBackend(const QString& path, const ConfigBackendFactory& create);
 
 private:
