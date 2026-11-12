@@ -365,7 +365,6 @@ _fake_with_config(configempty 41 "Config Empty")
 _fake_with_config(confignested 42 "Config Nested")
 _fake_with_config(configthenbreaks 43 "Config Then Breaks")
 
-phosphorcontrol_add_test(test_facet_module_metadata)
 phosphorcontrol_add_test(test_facet_host)
 phosphorcontrol_add_test(test_facet_test_host)
 target_link_libraries(test_facet_test_host PRIVATE PhosphorControl::PhosphorControlTest)

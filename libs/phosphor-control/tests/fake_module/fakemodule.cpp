@@ -89,7 +89,8 @@
 #include <PhosphorConfig/IBackend.h>
 #include <PhosphorConfig/JsonBackend.h>
 
-#include <QEvent>
+#include <QCoreApplication>
+#include <QFile>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -98,6 +99,7 @@
 #include <QUrl>
 #include <QVariant>
 
+#include <memory>
 #include <utility>
 
 static_assert((FAKE_MODE >= 0 && FAKE_MODE <= 10) || (FAKE_MODE >= 12 && FAKE_MODE <= 14)
@@ -467,17 +469,17 @@ public:
                 backend = nested;
             }
             if (backend) {
-                auto* domain = new ConfigDomain(backend, context.moduleId(), this);
-                domain->setObjectName(QStringLiteral("config"));
-                context.registerDomain(domain);
+                auto* const config = new ConfigDomain(backend, context.moduleId(), this);
+                config->setObjectName(QStringLiteral("config"));
+                context.registerDomain(config);
             }
             if (FAKE_MODE == 43) {
                 context.registerDomain(nullptr);
             }
         }
-        if (FAKE_MODE == 6) {
-            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), QUrl());
-            context.registerExtension(extensions.first().id, new FakeDomain(this), QUrl());
+        if (FAKE_MODE == 23 && !extensions.isEmpty()) {
+            context.registerExtension(QStringLiteral("undeclared"), new FakeDomain(this), sectionSource);
+            context.registerExtension(extensions.first().id, new FakeDomain(this), sectionSource);
         }
     }
 };

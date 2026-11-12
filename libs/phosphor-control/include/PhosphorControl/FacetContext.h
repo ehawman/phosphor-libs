@@ -22,6 +22,7 @@ class IBackend;
 
 namespace PhosphorControl {
 
+class FacetHost;
 class PageController;
 class StagingDomain;
 
@@ -39,6 +40,10 @@ class StagingDomain;
 /// domain with no QObject parent is adopted by the ApplicationController. On
 /// failure nothing is adopted, so parent what you create to the module's root
 /// object.
+///
+/// configBackend() is the one call that acts at once: the backend is shared
+/// with the other modules writing that file, so it exists whether or not this
+/// registration is kept.
 ///
 /// The context exists only for the duration of registerInto. Do not keep a
 /// reference to it.
@@ -138,7 +143,7 @@ public:
 
 private:
     friend class FacetHost;
-    explicit FacetContext(const FacetModuleMetadata& metadata);
+    FacetContext(FacetHost* host, const FacetModuleMetadata& metadata);
 
     struct PageRegistration
     {
@@ -158,6 +163,7 @@ private:
     /// when it is not.
     [[nodiscard]] QString registeredAs(const StagingDomain* domain) const;
 
+    FacetHost* m_host;
     const FacetModuleMetadata& m_metadata;
     QList<PageRegistration> m_pages;
     QList<ExtensionRegistration> m_extensions;

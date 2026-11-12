@@ -15,8 +15,9 @@
 
 namespace PhosphorControl {
 
-FacetContext::FacetContext(const FacetModuleMetadata& metadata)
-    : m_metadata(metadata)
+FacetContext::FacetContext(FacetHost* host, const FacetModuleMetadata& metadata)
+    : m_host(host)
+    , m_metadata(metadata)
 {
 }
 
