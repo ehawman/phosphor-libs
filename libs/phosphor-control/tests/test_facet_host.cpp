@@ -208,9 +208,9 @@ struct FixtureState
 
     static void clear()
     {
-        for (const char* name :
-             {"facetLoadRecord", "fakeConfigFactoryPaths", "fakeConfigBackendsDestroyed", "fakeConfigNestedBackend",
-              "fakeConfigOuterBackend", "fakeForeignController", "fakeForeignDomain"}) {
+        for (const char* name : {"facetLoadRecord", "facetSearchLoadRecord", "fakeConfigFactoryPaths",
+                                 "fakeConfigBackendsDestroyed", "fakeConfigNestedBackend", "fakeConfigOuterBackend",
+                                 "fakeForeignController", "fakeForeignDomain", "fakeProviderObject"}) {
             qApp->setProperty(name, QVariant());
         }
         qunsetenv("FACET_TEST_LOAD_RECORD");
@@ -370,6 +370,41 @@ QRegularExpression exactly(const QString& text)
     return QRegularExpression(QLatin1Char('^') + QRegularExpression::escape(text) + QLatin1Char('$'));
 }
 
+// Hand @p search to the host, before start() as the application does, with no
+// cap on how many results it lists.
+void attachSearch(Harness& h, SearchController& search)
+{
+    search.setLimit(-1);
+    h.host->setSearchController(&search);
+}
+
+// How many of @p search's current results are on @p pageId at @p anchor.
+qsizetype countResults(const SearchController& search, const QString& pageId, const QString& anchor)
+{
+    const QVariantList results = search.results();
+    return std::count_if(results.cbegin(), results.cend(), [&pageId, &anchor](const QVariant& result) {
+        const QVariantMap map = result.toMap();
+        return map.value(QStringLiteral("pageId")).toString() == pageId
+            && map.value(QStringLiteral("anchor")).toString() == anchor;
+    });
+}
+
+// The result of @p search for @p query on @p pageId at @p anchor, or an empty
+// map when it has none. A query equal to the one standing is no new query, so
+// the results are the standing ones.
+QVariantMap findResult(SearchController& search, const QString& query, const QString& pageId, const QString& anchor)
+{
+    search.setQuery(query);
+    for (const QVariant& result : search.results()) {
+        const QVariantMap map = result.toMap();
+        if (map.value(QStringLiteral("pageId")).toString() == pageId
+            && map.value(QStringLiteral("anchor")).toString() == anchor) {
+            return map;
+        }
+    }
+    return QVariantMap();
+}
+
 } // namespace
 
 class TestFacetHost : public QObject
@@ -502,18 +537,97 @@ private Q_SLOTS:
         QCOMPARE(registry->parentIdOf(QStringLiteral("owncat")), FacetHost::categoryNodeId(QStringLiteral("games")));
         QCOMPARE(registry->entry(FacetHost::categoryNodeId(QStringLiteral("games"))).title, QStringLiteral("Games"));
 
-        for (const QString& id : h.host->moduleIds()) {
-            QCOMPARE(h.host->state(id), FacetHost::ModuleState::Available);
-        }
-        // A module page stands in with the unavailable page, so it is a
-        // navigable leaf the sidebar shows and search can land on before its
-        // module loads. Category and module nodes stay headers.
-        QCOMPARE(registry->entry(QStringLiteral("good:general")).qmlSource,
-                 QUrl(QStringLiteral("qrc:/qt/qml/org/phosphor/control/qml/FacetUnavailablePage.qml")));
-        QVERIFY(registry->hasNavigablePage(QStringLiteral("good:general/advanced")));
-        QCOMPARE(registry->firstVisibleLeafId(input), QStringLiteral("good:general"));
-        QVERIFY(!registry->hasNavigablePage(QStringLiteral("good")));
-        QVERIFY(!registry->hasNavigablePage(input));
+        // A page under another module's page that is itself placed in a
+        // category, whatever order the two modules were found in.
+        QCOMPARE(registry->parentIdOf(QStringLiteral("zzz:hub")), FacetHost::categoryNodeId(QStringLiteral("system")));
+        QCOMPARE(registry->parentIdOf(QStringLiteral("aaa:leaf")), QStringLiteral("zzz:hub"));
+
+        // A nesting cycle loses one edge: the member that sorts first goes
+        // to its category, the other stays nested under it, and a module
+        // nested under a cycle member keeps its parent.
+        QCOMPARE(registry->parentIdOf(QStringLiteral("loopa")), FacetHost::categoryNodeId(QStringLiteral("desktop")));
+        QCOMPARE(registry->parentIdOf(QStringLiteral("loopb")), QStringLiteral("loopa"));
+        QCOMPARE(registry->parentIdOf(QStringLiteral("looptail")), QStringLiteral("loopa"));
+        QVERIFY(h.host->metadata(QStringLiteral("loopa")));
+        QCOMPARE(h.host->metadata(QStringLiteral("loopa"))->parent, QStringLiteral("loopb"));
+    }
+
+    void pagesPlacedUnderEachOtherStayWithTheirModules()
+    {
+        // Each page waits for the other's, which waits for it: no order of
+        // placing them works, so both fall back under their own module
+        // instead of waiting for ever.
+        Harness h({QStringLiteral("pagecyclea"), QStringLiteral("pagecycleb")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("pagecyclea:leaf")), QStringLiteral("pagecyclea"));
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("pagecycleb:leaf")), QStringLiteral("pagecycleb"));
+        QCOMPARE(h.host->state(QStringLiteral("pagecyclea")), std::optional<State>(State::Available));
+        QCOMPARE(h.host->state(QStringLiteral("pagecycleb")), std::optional<State>(State::Available));
+    }
+
+    void metadataIsReadInTheHostLocale()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->setLocale(QLocale(QStringLiteral("de_DE")));
+        h.host->start();
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:general")).title, QStringLiteral("Allgemein"));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:about")).title, QStringLiteral("About"));
+    }
+
+    void settingsMadeAfterStartAreIgnored()
+    {
+        QTemporaryDir other(stagingTemplate(QStringLiteral("other")));
+        QVERIFY(other.isValid());
+        const QString otherRecord = other.filePath(QStringLiteral("facet-loading"));
+        Harness h({QStringLiteral("badmetadata")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QSignalSpy changed(h.host.get(), &FacetHost::moduleStateChanged);
+        h.host->start();
+        // badmetadata's failure.
+        QCOMPARE(changed.count(), 1);
+
+        // Each is refused with a warning, and the host goes on as it started.
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: setSearchPaths after start() is ignored")));
+        h.host->setSearchPaths({{other.path(), PhosphorRegistry::PluginOrigin::Development}});
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: setSentinelPath after start() is ignored")));
+        h.host->setSentinelPath(otherRecord);
+        QTest::ignoreMessage(QtWarningMsg, exactly(QStringLiteral("FacetHost: setLocale after start() is ignored")));
+        h.host->setLocale(QLocale(QStringLiteral("de_DE")));
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: setLiveReload after start() is ignored")));
+        h.host->setLiveReload(false);
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: setConfigRedirect after start() is ignored")));
+        h.host->setConfigRedirect(other.filePath(QStringLiteral("config")));
+        SearchController late(&h.controller);
+        late.setLimit(-1);
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: setSearchController after start() is ignored")));
+        h.host->setSearchController(&late);
+        // A second start() finds and announces nothing again.
+        QTest::ignoreMessage(QtWarningMsg, exactly(QStringLiteral("FacetHost: start() called twice")));
+        h.host->start();
+        QCOMPARE(changed.count(), 1);
+
+        // Live reload is still on and still watches the first search path,
+        // and a module that arrives is read in the C locale: good has a
+        // German name for its general page.
+        QVERIFY(stage(h.modules, QStringLiteral("good"), QStringLiteral("good")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("good:general")), 10000);
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:general")).title, QStringLiteral("General"));
+        // The search controller set late was given nothing: the page is
+        // found by its title, which the registry gives every controller, but
+        // not by its keyword, which only the host gives.
+        QVERIFY(!findResult(late, QStringLiteral("General"), QStringLiteral("good:general"), QString()).isEmpty());
+        QVERIFY(findResult(late, QStringLiteral("basic"), QStringLiteral("good:general"), QString()).isEmpty());
+        // The load record stays where it was.
+        QVERIFY(h.host->loadModule(QStringLiteral("good")));
+        QVERIFY(QFileInfo::exists(h.sentinel));
+        QVERIFY(!QFileInfo::exists(otherRecord));
     }
 
     void openingAPageLoadsItsModule()
@@ -749,12 +863,21 @@ private Q_SLOTS:
             << QStringLiteral("missingextension") << QStringLiteral("did not register extension second");
         QTest::newRow("registers an undeclared extension")
             << QStringLiteral("extraextension") << QStringLiteral("registered extension undeclared");
-        QTest::newRow("registers a search provider it did not declare")
-            << QStringLiteral("undeclaredprovider") << QStringLiteral("without \"SearchProviders\": true");
-        QTest::newRow("opens a config file by a relative path")
-            << QStringLiteral("relativeconfig") << QStringLiteral("relative.json, which is not an absolute path");
         QTest::newRow("registers an extension twice")
             << QStringLiteral("extraextension") << QStringLiteral("registered extension first twice");
+        QTest::newRow("registers a search provider it did not declare")
+            << QStringLiteral("undeclaredprovider") << QStringLiteral("without \"SearchProviders\": true");
+        QTest::newRow("registers a search provider, then a null domain")
+            << QStringLiteral("providersbroken") << QStringLiteral("registered a null domain");
+        QTest::newRow("null search provider")
+            << QStringLiteral("badproviders") << QStringLiteral("registered a null search provider");
+        QTest::newRow("registers a search provider twice")
+            << QStringLiteral("badproviders") << QStringLiteral("registered a search provider twice");
+        QTest::newRow("search provider in another thread")
+            << QStringLiteral("providerobjects")
+            << QStringLiteral("registered a search provider that lives in another thread");
+        QTest::newRow("search provider deleted while registering")
+            << QStringLiteral("providerobjects") << QStringLiteral("a search provider was deleted during registration");
         QTest::newRow("registers a page twice")
             << QStringLiteral("twicepage") << QStringLiteral("registered page general twice");
         QTest::newRow("no controller") << QStringLiteral("nullcontroller") << QStringLiteral("with no controller");
@@ -824,19 +947,25 @@ private Q_SLOTS:
         QVERIFY(h.host->stateReason(variant).contains(reason));
 
         // Nothing it registered took effect: every page still shows the
-        // placeholder, and no domain joined Apply.
+        // placeholder, no domain joined Apply, and no search provider is
+        // kept.
         QCOMPARE(h.registry()->entry(general).qmlSource, FacetHost::placeholderPageSource());
         QVERIFY(!h.controller.isTrackedDomain(h.registry()->controller(general)));
         QVERIFY(h.host->boundPages(variant).isEmpty());
         QVERIFY(h.host->moduleDomains(variant).isEmpty());
         QVERIFY(h.host->moduleExtensions(variant).isEmpty());
+        QVERIFY(h.host->searchProviders(variant).isEmpty());
 
         // So it can be retried, and a retry that fails the same way keeps
         // nothing either.
         QVERIFY(h.host->canRetry(variant));
         QVERIFY(!h.host->retryModule(variant));
         QCOMPARE(h.host->state(variant), std::optional<State>(State::Failed));
+        QCOMPARE(h.registry()->entry(general).qmlSource, FacetHost::placeholderPageSource());
+        QVERIFY(h.host->boundPages(variant).isEmpty());
         QVERIFY(h.host->moduleDomains(variant).isEmpty());
+        QVERIFY(h.host->moduleExtensions(variant).isEmpty());
+        QVERIFY(h.host->searchProviders(variant).isEmpty());
     }
 
     void aConfigFileThatCannotBeOpenedFailsTheLoad_data()
@@ -961,18 +1090,424 @@ private Q_SLOTS:
 
     void aPageWhoseModuleFailedSaysWhy()
     {
-        Harness h({QStringLiteral("missingpage")});
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        auto* const appPage = new SimplePage(QStringLiteral("good:general"), &h.controller);
+        h.controller.registerPage(appPage, QString(), QStringLiteral("App Page"), QUrl(QStringLiteral("qrc:/app.qml")));
         h.host->start();
-        h.controller.setCurrentPageId(QStringLiteral("missingpage:general"));
-        QCOMPARE(h.host->state(QStringLiteral("missingpage")), FacetHost::ModuleState::Failed);
-        // The page it did bind keeps its real controller; the one it skipped
-        // keeps the placeholder, which explains. It bound a page, so loading it
-        // again is not offered.
-        PageController* const stand = h.registry()->controller(QStringLiteral("missingpage:general/advanced"));
-        QVERIFY(stand->property("unavailableReason")
-                    .toString()
-                    .contains(QStringLiteral("did not register page general/advanced")));
-        QVERIFY(!stand->property("retryable").toBool());
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->stateReason(QStringLiteral("good")).contains(QStringLiteral("good:general is already")));
+        QVERIFY(!h.host->loadModule(QStringLiteral("good")));
+        QCOMPARE(h.registry()->controller(QStringLiteral("good:general")), appPage);
+        // The application's page keeps its own search terms: good's keyword
+        // does not find it.
+        QVERIFY(!findResult(search, QStringLiteral("App Page"), QStringLiteral("good:general"), QString()).isEmpty());
+        QVERIFY(findResult(search, QStringLiteral("basic"), QStringLiteral("good:general"), QString()).isEmpty());
+    }
+
+    void aHostPageThatOnlyLooksLikeAModulePageLoadsNothing()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.controller.registerPage(new SimplePage(QStringLiteral("good:other"), &h.controller), QString(),
+                                  QStringLiteral("App Page"), QUrl(QStringLiteral("qrc:/app.qml")));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+        h.controller.setCurrentPageId(QStringLiteral("good:other"));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+    }
+
+    void aCrashedModuleStaysDisabledUntilRetried()
+    {
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        const QString record = state.filePath(QStringLiteral("facet-loading"));
+        QVERIFY(writeRecord(record, QJsonObject{{QStringLiteral("loading"), QStringLiteral("good")}}));
+
+        {
+            Harness h({QStringLiteral("good")}, record);
+            QVERIFY2(h.ok, qPrintable(h.error));
+            QSignalSpy changed(h.host.get(), &FacetHost::moduleStateChanged);
+            h.host->start();
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::DisabledAfterCrash));
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(readRecord(record).value(QStringLiteral("disabled")).toArray(),
+                     QJsonArray{QStringLiteral("good")});
+            QVERIFY(!readRecord(record).contains(QStringLiteral("loading")));
+            // Its pages are still shown, and opening one does not load it.
+            h.controller.setCurrentPageId(QStringLiteral("good:general"));
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::DisabledAfterCrash));
+        }
+        {
+            // The next start, without a retry: still disabled.
+            Harness h({QStringLiteral("good")}, record);
+            QVERIFY2(h.ok, qPrintable(h.error));
+            h.host->start();
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::DisabledAfterCrash));
+
+            // The placeholder page offers the retry, and a retry that loads
+            // replaces the page that is on screen.
+            h.controller.setCurrentPageId(QStringLiteral("good:general"));
+            QObject* const placeholder = h.registry()->controller(QStringLiteral("good:general"));
+            QVERIFY(placeholder);
+            QVERIFY(placeholder->property("disabledAfterCrash").toBool());
+            QVERIFY(placeholder->property("canRetry").toBool());
+            QCOMPARE(placeholder->property("moduleName").toString(), QStringLiteral("Good"));
+            QSignalSpy placeholderChanged(placeholder, SIGNAL(moduleStateChanged()));
+            QSignalSpy bound(h.registry(), &PageRegistry::pageBound);
+            QVERIFY(QMetaObject::invokeMethod(placeholder, "retry"));
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Loaded));
+            QVERIFY(placeholderChanged.count() >= 1);
+            QVERIFY(bound.count() >= 1);
+            QCOMPARE(h.registry()->entry(QStringLiteral("good:general")).qmlSource,
+                     QUrl(QStringLiteral("qrc:/fake/Page.qml")));
+            QVERIFY(!readRecord(record).contains(QStringLiteral("disabled")));
+        }
+        {
+            Harness h({QStringLiteral("good")}, record);
+            QVERIFY2(h.ok, qPrintable(h.error));
+            h.host->start();
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+        }
+    }
+
+    void startAnnouncesEachModuleOnceWhenASlotRetriesAnother()
+    {
+        // start() found both disabled. A slot of early's announcement
+        // retries good before start() reaches it, and that retry announces
+        // good's changes itself, so start() says nothing more about good.
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        const QString record = state.filePath(QStringLiteral("facet-loading"));
+        QVERIFY(writeRecord(
+            record,
+            QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("early"), QStringLiteral("good")}}}));
+        QList<State> goodStates;
+        QList<State> earlyStates;
+        bool retried = false;
+        bool retryResult = false;
+        Harness h({QStringLiteral("early"), QStringLiteral("good")}, record);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        FacetHost* const host = h.host.get();
+        connect(host, &FacetHost::moduleStateChanged, this,
+                [host, &goodStates, &earlyStates, &retried, &retryResult](const QString& moduleId, State state) {
+                    if (moduleId == QLatin1String("good")) {
+                        goodStates.append(state);
+                    } else if (moduleId == QLatin1String("early")) {
+                        earlyStates.append(state);
+                        if (!retried) {
+                            retried = true;
+                            retryResult = host->retryModule(QStringLiteral("good"));
+                        }
+                    }
+                });
+        h.host->start();
+        QVERIFY(retried);
+        QVERIFY(retryResult);
+        QCOMPARE(earlyStates, QList<State>{State::DisabledAfterCrash});
+        QCOMPARE(goodStates, (QList<State>{State::Available, State::Loaded}));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Loaded));
+    }
+
+    void aLoadRecordThatCannotBeClearedIsIgnored()
+    {
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        // A record whose name takes the whole NAME_MAX of 255 bytes can be
+        // read, but not replaced: the replacement is written under a longer
+        // name beside it first, which fails with ENAMETOOLONG for every user.
+        // A mode bit would not do, since root (the container CI) writes
+        // regardless, and a record under a regular file could not be read
+        // either, which would never reach the guard.
+        // A filesystem with a shorter NAME_MAX (ecryptfs allows 143 bytes)
+        // cannot hold the record at all.
+        if (::pathconf(QFile::encodeName(state.path()).constData(), _PC_NAME_MAX) < 255) {
+            QSKIP("the temporary directory's filesystem cannot hold a 255-byte file name");
+        }
+        const QString record = state.filePath(QString(255, QLatin1Char('r')));
+        QVERIFY(writeRecord(record, QJsonObject{{QStringLiteral("loading"), QStringLiteral("good")}}));
+        {
+            // Where O_TMPFILE is missing, QSaveFile names its temporary file
+            // at open(), which already fails. Either step failing is a
+            // replacement that fails.
+            QSaveFile probe(record);
+            const bool replaced = probe.open(QIODevice::WriteOnly) && probe.write("{}") > 0 && probe.commit();
+            QVERIFY2(!replaced, "replacing the record must fail, or the guard is not reached");
+        }
+        QCOMPARE(readRecord(record).value(QStringLiteral("loading")).toString(), QStringLiteral("good"));
+        Harness h({QStringLiteral("good")}, record);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("could not write the load record")));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("was loading when Facet last stopped, but .* cannot be "
+                                                               "written, so it is not disabled")));
+        h.host->start();
+        // Disabling it would last forever, since the record that names it
+        // cannot be cleared.
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+    }
+
+    void aModuleAnotherLiveProcessIsLoadingIsNotDisabled()
+    {
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        const QString record = state.filePath(QStringLiteral("facet-loading"));
+        QProcess other;
+        other.start(QStringLiteral("sleep"), {QStringLiteral("30")});
+        QVERIFY(other.waitForStarted());
+        const auto stop = qScopeGuard([&other] {
+            other.kill();
+            other.waitForFinished();
+        });
+        const qint64 pid = other.processId();
+        const QString identity = processIdentity(pid);
+        QVERIFY2(!identity.isEmpty(), "cannot read the child's /proc entry");
+        QVERIFY(writeRecord(record,
+                            QJsonObject{{QStringLiteral("loading"), QStringLiteral("good")},
+                                        {QStringLiteral("pid"), pid},
+                                        {QStringLiteral("process"), identity}}));
+        Harness h({QStringLiteral("good")}, record);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+    }
+
+    void aReusedPidIsNotTheProcessThatCrashed()
+    {
+        // The crashed process's pid now belongs to a live, unrelated process
+        // (here process 1): its identity differs, so the crash counts.
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        const QString record = state.filePath(QStringLiteral("facet-loading"));
+        QVERIFY(writeRecord(record,
+                            QJsonObject{{QStringLiteral("loading"), QStringLiteral("good")},
+                                        {QStringLiteral("pid"), 1},
+                                        {QStringLiteral("process"), QStringLiteral("another-boot/1")}}));
+        Harness h({QStringLiteral("good")}, record);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::DisabledAfterCrash));
+    }
+
+    void aModuleChangedOnDiskSinceStartIsNotBound()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        // Replaced in one rename over the old file, as a package upgrade
+        // does, before its first load.
+        QVERIFY(stage(h.root.path(), QStringLiteral("goodv2"), QStringLiteral("good-next")));
+        QVERIFY(replaceFile(h.root.filePath(QStringLiteral("good-next.so")), h.modules + QStringLiteral("/good.so")));
+        QString error;
+        QVERIFY(!h.host->loadModule(QStringLiteral("good"), &error));
+        QVERIFY2(error.contains(QStringLiteral("changed on disk")), qPrintable(error));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:general")).qmlSource, FacetHost::placeholderPageSource());
+        QVERIFY(!h.host->canRetry(QStringLiteral("good")));
+    }
+
+    void aLoadStartedDuringAnotherLoadIsRefused()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("early")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QString nestedError;
+        bool nestedResult = true;
+        FacetHost* const host = h.host.get();
+        const auto connection =
+            connect(h.registry(), &PageRegistry::pageBound, this, [&nestedError, &nestedResult, host] {
+                if (nestedError.isEmpty()) {
+                    nestedResult = host->loadModule(QStringLiteral("early"), &nestedError);
+                }
+            });
+        QVERIFY(h.host->loadModule(QStringLiteral("good")));
+        disconnect(connection);
+        QVERIFY(!nestedResult);
+        QVERIFY2(nestedError.contains(QStringLiteral("still loading")), qPrintable(nestedError));
+        QCOMPARE(h.host->state(QStringLiteral("early")), std::optional<State>(State::Available));
+        QVERIFY(h.host->loadModule(QStringLiteral("early")));
+    }
+
+    void theHookBelongsToItsOwner()
+    {
+        Harness h({QStringLiteral("good")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QObject other;
+        int otherCalls = 0;
+        QVERIFY(h.controller.setNavigationHook(&other, [&otherCalls](const QString&) {
+            ++otherCalls;
+        }));
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression(QStringLiteral("setNavigationHook: refused, the hook is already held by")));
+        h.host->start();
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        QCOMPARE(otherCalls, 1);
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
+        // The page on screen is the placeholder, and it can still load the
+        // module.
+        QObject* const placeholder = h.registry()->controller(QStringLiteral("good:general"));
+        QVERIFY(placeholder);
+        QVERIFY(placeholder->property("canRetry").toBool());
+        QVERIFY(!placeholder->property("failed").toBool());
+        QVERIFY(QMetaObject::invokeMethod(placeholder, "retry"));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Loaded));
+        // The host goes, and the hook it never held stays.
+        h.host.reset();
+        h.controller.setCurrentPageId(QStringLiteral("good:about"));
+        QCOMPARE(otherCalls, 2);
+    }
+
+    void aDestroyedHostLeavesNoHookBehind()
+    {
+        // A slot of the notices the host sends as it goes navigates. The
+        // hook is gone by then, so no module code runs for a host that is
+        // being destroyed: the page stays on its placeholder.
+        bool navigated = false;
+        Harness h({QStringLiteral("good"), QStringLiteral("extender")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        ApplicationController* const controller = &h.controller;
+        connect(controller, &ApplicationController::extensionsChanged, this, [controller, &navigated] {
+            if (!navigated) {
+                navigated = true;
+                controller->setCurrentPageId(QStringLiteral("good:about"));
+            }
+        });
+        h.host.reset();
+        QVERIFY(navigated);
+        QCOMPARE(h.controller.currentPageId(), QStringLiteral("good:about"));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good:about")).qmlSource, FacetHost::placeholderPageSource());
+        // The placeholders belong to the controller and stay usable.
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        QCOMPARE(h.controller.currentPageId(), QStringLiteral("good:general"));
+        QVERIFY(h.registry()->controller(QStringLiteral("good:general")));
+        QVERIFY(!h.registry()->controller(QStringLiteral("good:general"))->property("canRetry").toBool());
+    }
+
+    void modulesComingAndGoingWhileRunning()
+    {
+        Harness h({QStringLiteral("good")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(
+            writeRecord(h.sentinel, QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("early")}}}));
+        h.host->start();
+
+        // Added: slotted in by Order ahead of good, and still disabled.
+        QVERIFY(stage(h.modules, QStringLiteral("early"), QStringLiteral("early")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("early")), 10000);
+        QCOMPARE(h.childIds(FacetHost::categoryNodeId(QStringLiteral("input"))),
+                 (QStringList{QStringLiteral("early"), QStringLiteral("good")}));
+        QCOMPARE(h.host->state(QStringLiteral("early")), std::optional<State>(State::DisabledAfterCrash));
+
+        // Removed and installed again, it is still disabled: only a retry
+        // turns it back on.
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/early.so")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("early")), std::optional<State>(State::Failed), 10000);
+        QVERIFY(stage(h.modules, QStringLiteral("early"), QStringLiteral("early")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("early")),
+                                  std::optional<State>(State::DisabledAfterCrash), 10000);
+
+        // Removed before loading: it fails, and coming back clears that.
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/good.so")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("good")), std::optional<State>(State::Failed), 10000);
+        QVERIFY(h.host->stateReason(QStringLiteral("good")).contains(QStringLiteral("removed")));
+        QVERIFY(stage(h.modules, QStringLiteral("good"), QStringLiteral("good")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available), 10000);
+        QVERIFY(h.host->loadModule(QStringLiteral("good")));
+    }
+
+    void aModuleWhoseMetadataChangedWhileItWasAwayNeedsARestart()
+    {
+        // Its placeholders were built from the metadata it had, so the file
+        // that comes back with other metadata cannot be loaded into them.
+        Harness h({QStringLiteral("good")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/good.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.host->stateReason(QStringLiteral("good")).contains(QStringLiteral("removed")),
+                                 10000);
+        QVERIFY(stage(h.modules, QStringLiteral("goodv2"), QStringLiteral("good")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            h.host->stateReason(QStringLiteral("good")).contains(QStringLiteral("metadata changed on disk")), 10000);
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Failed));
+        QVERIFY(!h.host->canRetry(QStringLiteral("good")));
+        QCOMPARE(h.registry()->entry(QStringLiteral("good")).title, QStringLiteral("Good"));
+    }
+
+    void aModuleFixedOnDiskIsPlacedAndAnnouncedOnce()
+    {
+        // Invalid metadata gives it no placeholders. Removed, then offered
+        // again with valid metadata, it is read and placed afresh, and its
+        // way back to Available is announced once.
+        Harness h({QStringLiteral("badmetadata")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("badmetadata")), std::optional<State>(State::Failed));
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/badmetadata.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.host->stateReason(QStringLiteral("badmetadata")).contains(QStringLiteral("removed")),
+                                 10000);
+        QSignalSpy changed(h.host.get(), &FacetHost::moduleStateChanged);
+
+        QVERIFY(stage(h.modules, QStringLiteral("fixedmetadata"), QStringLiteral("badmetadata")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("badmetadata:page")), 10000);
+        QCOMPARE(h.host->state(QStringLiteral("badmetadata")), std::optional<State>(State::Available));
+        QCOMPARE(statesOf(changed, QStringLiteral("badmetadata")), QList<State>{State::Available});
+        QCOMPARE(h.registry()->entry(QStringLiteral("badmetadata")).title, QStringLiteral("Fixed Metadata"));
+        QVERIFY(h.host->loadModule(QStringLiteral("badmetadata")));
+    }
+
+    void aModuleFixedByARenameOverItsFileIsPlaced()
+    {
+        // The same fix, as a package upgrade delivers it: one rename over the
+        // file, so the catalog never sees the module go. Its library was never
+        // loaded, so the catalog offers the changed file again, and the host
+        // reads and places it without a restart.
+        Harness h({QStringLiteral("badmetadata")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("badmetadata")), std::optional<State>(State::Failed));
+        QSignalSpy changed(h.host.get(), &FacetHost::moduleStateChanged);
+
+        QVERIFY(stage(h.root.path(), QStringLiteral("fixedmetadata"), QStringLiteral("badmetadata-next")));
+        QVERIFY(replaceFile(h.root.filePath(QStringLiteral("badmetadata-next.so")),
+                            h.modules + QStringLiteral("/badmetadata.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("badmetadata:page")), 10000);
+        QCOMPARE(h.host->state(QStringLiteral("badmetadata")), std::optional<State>(State::Available));
+        QCOMPARE(statesOf(changed, QStringLiteral("badmetadata")), QList<State>{State::Available});
+        QCOMPARE(h.registry()->entry(QStringLiteral("badmetadata")).title, QStringLiteral("Fixed Metadata"));
+        QVERIFY(h.host->loadModule(QStringLiteral("badmetadata")));
+    }
+
+    void aModuleOfferedAgainAfterItsCodeLoadedWaitsForARestart()
+    {
+        // Its library loaded and its registerInto broke the contract, so the
+        // process keeps that code mapped. The file coming back cannot be
+        // tried: a retry would run the old code again.
+        Harness h({QStringLiteral("missingpage")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        h.host->start();
+        const QString id = QStringLiteral("missingpage");
+        QVERIFY(!h.host->loadModule(id));
+        QCOMPARE(h.host->state(id), std::optional<State>(State::Failed));
+        QVERIFY(h.host->canRetry(id));
+
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/missingpage.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.host->stateReason(id).contains(QStringLiteral("removed")), 10000);
+        QSignalSpy changed(h.host.get(), &FacetHost::moduleStateChanged);
+        QSignalSpy failed(h.host.get(), &FacetHost::moduleFailed);
+        QVERIFY(stage(h.modules, id, id));
+        const QString reason = QStringLiteral(
+            "its file was offered again after its code had been loaded, so the file now on disk can be used only "
+            "after a restart");
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->stateReason(id), reason, 10000);
+        QCOMPARE(h.host->state(id), std::optional<State>(State::Failed));
+        QVERIFY(!h.host->canRetry(id));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(statesOf(changed, id), QList<State>{State::Failed});
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().at(1).toString(), reason);
     }
 
     void extensionsResolveAgainstTheirTargetPage()
@@ -1763,69 +2298,553 @@ private Q_SLOTS:
 
     void searchFindsModulesBeforeTheyLoad()
     {
-        Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("translated")});
+        Harness h({QStringLiteral("good"), QStringLiteral("early"), QStringLiteral("extender"),
+                   QStringLiteral("extender2"), QStringLiteral("badextender"), QStringLiteral("translated")});
+        QVERIFY2(h.ok, qPrintable(h.error));
         h.host->setLocale(QLocale(QStringLiteral("de_DE")));
         SearchController search(&h.controller);
-        search.setLimit(-1);
-        h.host->setSearchController(&search);
+        attachSearch(h, search);
+        // Each entry the host lists is on a page in the sidebar. SearchController
+        // would drop one that is not, with this warning, so a "not found"
+        // below could otherwise pass for the wrong reason.
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("dropping search entry")));
         h.host->start();
 
         // Translated at build time from the module's catalog.
+        QVERIFY(h.host->metadata(QStringLiteral("translated")));
         QCOMPARE(h.host->metadata(QStringLiteral("translated"))->name, QStringLiteral("Übersetzt"));
+        QCOMPARE(h.registry()->entry(QStringLiteral("translated:speed")).title, QStringLiteral("Geschwindigkeit"));
+        QVERIFY(!findResult(search, QStringLiteral("Geschwindigkeit"), QStringLiteral("translated:speed"), QString())
+                     .isEmpty());
 
-        const auto find = [&search](const QString& query, const QString& pageId, const QString& anchor) {
-            search.setQuery(query);
-            for (const QVariant& result : search.results()) {
-                const QVariantMap map = result.toMap();
-                if (map.value(QStringLiteral("pageId")).toString() == pageId
-                    && map.value(QStringLiteral("anchor")).toString() == anchor) {
-                    return map;
-                }
-            }
-            return QVariantMap();
-        };
-        // A page by its translated keyword, and by the module's keyword.
-        QVERIFY(!find(QStringLiteral("schnell"), QStringLiteral("translated:speed"), QString()).isEmpty());
-        QVERIFY(!find(QStringLiteral("module-word"), QStringLiteral("translated:speed"), QString()).isEmpty());
-        // A static entry at its anchor; its title has no finished translation.
-        const QVariantMap setting =
-            find(QStringLiteral("Pointer"), QStringLiteral("translated:speed"), QStringLiteral("pointer"));
+        // A page by its keywords: a translated one, and one with no
+        // translation, which keeps its source text.
+        QVERIFY(
+            !findResult(search, QStringLiteral("schnell"), QStringLiteral("translated:speed"), QString()).isEmpty());
+        QVERIFY(!findResult(search, QStringLiteral("quick"), QStringLiteral("translated:speed"), QString()).isEmpty());
+        QVERIFY(!findResult(search, QStringLiteral("basic"), QStringLiteral("good:general"), QString()).isEmpty());
+        // Every page of a module by the module's keyword.
+        QVERIFY(!findResult(search, QStringLiteral("module-word"), QStringLiteral("translated:speed"), QString())
+                     .isEmpty());
+        QCOMPARE(countResults(search, QStringLiteral("translated:extra"), QString()), 1);
+        // And by the module's name, a page placed in a category too, whose
+        // breadcrumb does not name its module.
+        QCOMPARE(h.registry()->parentIdOf(QStringLiteral("early:pinned")),
+                 FacetHost::categoryNodeId(QStringLiteral("appearance")));
+        QVERIFY(!findResult(search, QStringLiteral("Early"), QStringLiteral("early:pinned"), QString()).isEmpty());
+
+        // A static entry at its anchor. Its title has no finished translation.
+        const QVariantMap setting = findResult(search, QStringLiteral("Pointer"), QStringLiteral("translated:speed"),
+                                               QStringLiteral("pointer"));
         QCOMPARE(setting.value(QStringLiteral("title")).toString(), QStringLiteral("Pointer speed"));
         QCOMPARE(setting.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Setting));
-        // An extension, as a section of the page it is on.
-        const QVariantMap section =
-            find(QStringLiteral("Top early"), QStringLiteral("good:general"), QStringLiteral("extender:top-early"));
+        QCOMPARE(setting.value(QStringLiteral("mode")).toInt(), static_cast<int>(SearchEntry::Mode::Both));
+        // A static section that only advanced mode shows.
+        const QVariantMap advanced = findResult(search, QStringLiteral("Acceleration"),
+                                                QStringLiteral("translated:speed"), QStringLiteral("accel"));
+        QCOMPARE(advanced.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Section));
+        QCOMPARE(advanced.value(QStringLiteral("mode")).toInt(), static_cast<int>(SearchEntry::Mode::AdvancedOnly));
+
+        // An extension, as a section of the page it is on, by its name and by
+        // its keywords.
+        const QVariantMap section = findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                                               QStringLiteral("extender:top-a"));
         QCOMPARE(section.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Section));
-        // The extension aimed at a module that is not installed is not found.
+        QVERIFY(!findResult(search, QStringLiteral("ext-word"), QStringLiteral("good:general"),
+                            QStringLiteral("extender2:aaa"))
+                     .isEmpty());
+        // Neither an inactive extension, aimed at a module that is not
+        // installed, nor a refused one, on a page that is.
         QVERIFY(
-            find(QStringLiteral("Ghost"), QStringLiteral("absent:page"), QStringLiteral("extender:ghost")).isEmpty());
+            findResult(search, QStringLiteral("Ghost"), QStringLiteral("absent:page"), QStringLiteral("extender:ghost"))
+                .isEmpty());
+        QVERIFY(findResult(search, QStringLiteral("No anchor"), QStringLiteral("good:general"),
+                           QStringLiteral("badextender:no-anchor"))
+                    .isEmpty());
 
         for (const QString& id : h.host->moduleIds()) {
-            QCOMPARE(h.host->state(id), FacetHost::ModuleState::Available);
+            QCOMPARE(h.host->state(id), std::optional<State>(State::Available));
         }
+    }
+
+    void searchListsEntriesInSidebarOrder()
+    {
+        // Both have a setting titled "Pointer speed", which ties on score, and
+        // a tie lists in the order the host listed them. owncat sorts first by
+        // id, translated first in the sidebar, so the one result a limit of
+        // one keeps is translated's.
+        Harness h({QStringLiteral("translated"), QStringLiteral("owncat")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        search.setQuery(QStringLiteral("Pointer speed"));
+        QCOMPARE(countResults(search, QStringLiteral("owncat:page"), QStringLiteral("shared")), 1);
+        QCOMPARE(countResults(search, QStringLiteral("translated:speed"), QStringLiteral("pointer")), 1);
+        search.setLimit(1);
+        QCOMPARE(search.resultCount(), 1);
+        QCOMPARE(countResults(search, QStringLiteral("translated:speed"), QStringLiteral("pointer")), 1);
+    }
+
+    void searchDropsTheSectionsOfARemovedExtender()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("extender")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        const QString page = QStringLiteral("good:general");
+        const QString anchor = QStringLiteral("extender:top-a");
+        QVERIFY(!findResult(search, QStringLiteral("Top A"), page, anchor).isEmpty());
+
+        // The query stands, and its results lose the section as the module
+        // goes, with no new query.
+        QVERIFY(QFile::remove(h.modules + QStringLiteral("/extender.so")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.host->extensionsOn(page).isEmpty(), 10000);
+        QCOMPARE(countResults(search, page, anchor), 0);
+
+        // Back with the module, and found once, not twice: in the standing
+        // query's results, and in a new query's.
+        QVERIFY(stage(h.modules, QStringLiteral("extender"), QStringLiteral("extender")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->extensionsOn(page).size(), 4, 10000);
+        QCOMPARE(countResults(search, page, anchor), 1);
+        search.setQuery(QString());
+        search.setQuery(QStringLiteral("Top A"));
+        QCOMPARE(countResults(search, page, anchor), 1);
+    }
+
+    void searchLeavesOutThePagesOfAModuleThatDidNotLoad()
+    {
+        // A page whose module is off shows that module's placeholder: what
+        // the module and its extenders list on it is not found, while the
+        // page is, as the placeholder that says why.
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        {
+            const QString record = state.filePath(QStringLiteral("owners-off"));
+            QVERIFY(writeRecord(record,
+                                QJsonObject{{QStringLiteral("disabled"),
+                                             QJsonArray{QStringLiteral("good"), QStringLiteral("translated")}}}));
+            Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("translated")}, record);
+            QVERIFY2(h.ok, qPrintable(h.error));
+            SearchController search(&h.controller);
+            attachSearch(h, search);
+            h.host->start();
+            QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::DisabledAfterCrash));
+            QVERIFY(findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                               QStringLiteral("extender:top-a"))
+                        .isEmpty());
+            QVERIFY(findResult(search, QStringLiteral("Pointer"), QStringLiteral("translated:speed"),
+                               QStringLiteral("pointer"))
+                        .isEmpty());
+            QVERIFY(
+                !findResult(search, QStringLiteral("Speed"), QStringLiteral("translated:speed"), QString()).isEmpty());
+        }
+        {
+            // The extender is off and the page's module is not: its slot
+            // shows the extender's error card at the section's anchor, so the
+            // section is still found.
+            const QString record = state.filePath(QStringLiteral("extender-off"));
+            QVERIFY(
+                writeRecord(record, QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("extender")}}}));
+            Harness h({QStringLiteral("good"), QStringLiteral("extender")}, record);
+            QVERIFY2(h.ok, qPrintable(h.error));
+            SearchController search(&h.controller);
+            attachSearch(h, search);
+            h.host->start();
+            QCOMPARE(h.host->state(QStringLiteral("extender")), std::optional<State>(State::DisabledAfterCrash));
+            QVERIFY(!findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                                QStringLiteral("extender:top-a"))
+                         .isEmpty());
+        }
+    }
+
+    void searchListsNoSectionWhenAnotherComponentShowsTheSlots()
+    {
+        // FacetSlots ask whoever answers extensionsFor, and that is not this
+        // host, so a section it found would lead to a slot without it.
+        Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("translated")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QObject other;
+        QVERIFY(h.controller.setExtensionProvider(&other, [](const QString&, const QString&) {
+            return QVariantList();
+        }));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("provider is already held by")));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("another component answers extensionsFor")));
+        h.host->start();
+        QVERIFY(findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                           QStringLiteral("extender:top-a"))
+                    .isEmpty());
+        // The rest of what the host lists is still found.
+        QVERIFY(!findResult(search, QStringLiteral("Pointer"), QStringLiteral("translated:speed"),
+                            QStringLiteral("pointer"))
+                     .isEmpty());
+        h.controller.clearExtensionProvider(&other);
+    }
+
+    void aModuleThatArrivesIsSearchedAtOnce()
+    {
+        Harness h({QStringLiteral("good")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QVERIFY(
+            findResult(search, QStringLiteral("module-word"), QStringLiteral("translated:speed"), QString()).isEmpty());
+
+        // The standing query's results gain its pages, by the module's
+        // keyword, without a new query.
+        QVERIFY(stage(h.modules, QStringLiteral("translated"), QStringLiteral("translated")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("translated:speed")), 10000);
+        QCOMPARE(countResults(search, QStringLiteral("translated:speed"), QString()), 1);
+        QVERIFY(!findResult(search, QStringLiteral("Pointer"), QStringLiteral("translated:speed"),
+                            QStringLiteral("pointer"))
+                     .isEmpty());
     }
 
     void searchLoadsModulesWithProvidersOnTheFirstQuery()
     {
         Harness h({QStringLiteral("providers"), QStringLiteral("good")});
         SearchController search(&h.controller);
-        search.setLimit(-1);
-        h.host->setSearchController(&search);
+        attachSearch(h, search);
         h.host->start();
-        QCOMPARE(h.host->state(QStringLiteral("providers")), FacetHost::ModuleState::Available);
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Available));
 
-        search.setQuery(QStringLiteral("Dynamic entity"));
-        QCOMPARE(h.host->state(QStringLiteral("providers")), FacetHost::ModuleState::Loaded);
+        const QVariantMap entity = findResult(search, QStringLiteral("Dynamic entity"),
+                                              QStringLiteral("providers:general"), QStringLiteral("rule:42"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        QCOMPARE(h.host->searchProviders(QStringLiteral("providers")).size(), 1);
+        QCOMPARE(entity.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Entity));
+        const QVariantMap setting = findResult(search, QStringLiteral("Dynamic setting"),
+                                               QStringLiteral("providers:general"), QStringLiteral("list"));
+        QCOMPARE(setting.value(QStringLiteral("kind")).toInt(), static_cast<int>(SearchEntry::Kind::Setting));
         // A module without providers stays unloaded.
-        QCOMPARE(h.host->state(QStringLiteral("good")), FacetHost::ModuleState::Available);
-        QStringList titles;
-        for (const QVariant& result : search.results()) {
-            titles.append(result.toMap().value(QStringLiteral("title")).toString());
-        }
-        QVERIFY2(titles.contains(QStringLiteral("Dynamic entity")), qPrintable(titles.join(QLatin1String(", "))));
+        QCOMPARE(h.host->state(QStringLiteral("good")), std::optional<State>(State::Available));
     }
 
-    void attachingToAnUnknownPageIsRefused()
+    void aFirstQueryRebuildsTheResultsOnce()
+    {
+        // Each load would rebuild the index, and each rebuild that finds more
+        // would announce new results. Both loads land in one.
+        Harness h({QStringLiteral("providers"), QStringLiteral("providerstwo")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QSignalSpy changed(&search, &SearchController::resultsChanged);
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        QCOMPARE(h.host->state(QStringLiteral("providerstwo")), std::optional<State>(State::Loaded));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+        QCOMPARE(countResults(search, QStringLiteral("providerstwo:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aQueryTypedBeforeStartLoadsTheModulesWithProviders()
+    {
+        Harness h({QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        h.host->start();
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aBlankQueryLoadsNothing()
+    {
+        Harness h({QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        search.setQuery(QStringLiteral("   "));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Available));
+        search.setQuery(QStringLiteral(" Dynamic entity "));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+    }
+
+    void aQueryDuringALoadLoadsTheModulesWithProvidersOnceItIsOver()
+    {
+        // Typed while good loads, when every other load is refused. The
+        // providers load once good's load is over, not at the next query.
+        Harness h({QStringLiteral("good"), QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        bool queried = false;
+        SearchController* const searchPtr = &search;
+        connect(h.registry(), &PageRegistry::pageBound, this, [searchPtr, &queried] {
+            if (!queried) {
+                queried = true;
+                searchPtr->setQuery(QStringLiteral("Dynamic entity"));
+            }
+        });
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("has search providers but did not load")));
+        QVERIFY(h.host->loadModule(QStringLiteral("good")));
+        QVERIFY(queried);
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aModuleWithProvidersThatArrivesLoadsForAStandingQuery()
+    {
+        Harness h({QStringLiteral("good")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QVERIFY(stage(h.modules, QStringLiteral("providers"), QStringLiteral("providers")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded),
+                                  10000);
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+
+        // With no query standing, one that arrives waits for the next query.
+        search.setQuery(QString());
+        QVERIFY(stage(h.modules, QStringLiteral("providerstwo"), QStringLiteral("providerstwo")));
+        QTRY_VERIFY_WITH_TIMEOUT(h.registry()->hasPage(QStringLiteral("providerstwo:general")), 10000);
+        QCOMPARE(h.host->state(QStringLiteral("providerstwo")), std::optional<State>(State::Available));
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providerstwo")), std::optional<State>(State::Loaded));
+        QCOMPARE(countResults(search, QStringLiteral("providerstwo:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aModuleWithProvidersOfferedAgainLoadsForAStandingQuery()
+    {
+        // The providers module's library cannot be loaded, so the first
+        // query fails it. A working build replaces it in one rename, the
+        // catalog offers it again, and the query that still stands loads it.
+        Harness h({QStringLiteral("good")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        QVERIFY(stage(h.modules, QStringLiteral("providersunloadable"), QStringLiteral("providers")));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral(
+                                 "^FacetHost: module providers has search providers but did not load - ")));
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Failed));
+        QVERIFY(h.host->canRetry(QStringLiteral("providers")));
+
+        QVERIFY(stage(h.root.path(), QStringLiteral("providers"), QStringLiteral("providers-next")));
+        QVERIFY(replaceFile(h.root.filePath(QStringLiteral("providers-next.so")),
+                            h.modules + QStringLiteral("/providers.so")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded),
+                                  10000);
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aModuleOpenedBeforeASearchIsFoundOnce()
+    {
+        Harness h({QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        h.controller.setCurrentPageId(QStringLiteral("providers:general"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aModuleTurnedOffAfterACrashIsNotLoadedForASearch()
+    {
+        QTemporaryDir state(stagingTemplate(QStringLiteral("state")));
+        QVERIFY(state.isValid());
+        const QString record = state.filePath(QStringLiteral("facet-loading"));
+        QVERIFY(
+            writeRecord(record, QJsonObject{{QStringLiteral("disabled"), QJsonArray{QStringLiteral("providers")}}}));
+        Harness h({QStringLiteral("providers")}, record);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        // Not tried and refused, which would warn: not tried at all.
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("has search providers but did not load")));
+        h.host->start();
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::DisabledAfterCrash));
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 0);
+    }
+
+    void aSearchProviderIsFirstAskedWhileTheLoadIsRecorded()
+    {
+        // A provider that crashes the first time it is asked disables its
+        // module at the next start, as a crash in registerInto does.
+        FixtureState fixtures;
+        {
+            Harness h({QStringLiteral("providers")});
+            QVERIFY2(h.ok, qPrintable(h.error));
+            SearchController search(&h.controller);
+            attachSearch(h, search);
+            qputenv("FACET_TEST_LOAD_RECORD", QFile::encodeName(h.sentinel));
+            h.host->start();
+            search.setQuery(QStringLiteral("Dynamic entity"));
+            QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+            const QJsonObject during =
+                QJsonDocument::fromJson(qApp->property("facetSearchLoadRecord").toString().toUtf8()).object();
+            QCOMPARE(during.value(QStringLiteral("loading")).toString(), QStringLiteral("providers"));
+            QVERIFY(!readRecord(h.sentinel).contains(QStringLiteral("loading")));
+        }
+        FixtureState::clear();
+        {
+            // With no search controller nothing asks it, while loading or after.
+            Harness h({QStringLiteral("providers")});
+            QVERIFY2(h.ok, qPrintable(h.error));
+            qputenv("FACET_TEST_LOAD_RECORD", QFile::encodeName(h.sentinel));
+            h.host->start();
+            QVERIFY(h.host->loadModule(QStringLiteral("providers")));
+            QVERIFY(!qApp->property("facetSearchLoadRecord").isValid());
+        }
+    }
+
+    void aRefusedRegistrationKeepsNoSearchProvider()
+    {
+        // providersbroken registers a well-formed provider, then a null
+        // domain, so the host keeps nothing of the registration, the provider
+        // included.
+        Harness h({QStringLiteral("providersbroken")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: module providersbroken has search providers but did "
+                                                    "not load - registered a null domain")));
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providersbroken")), std::optional<State>(State::Failed));
+        QCOMPARE(h.host->stateReason(QStringLiteral("providersbroken")), QStringLiteral("registered a null domain"));
+        QVERIFY(h.host->searchProviders(QStringLiteral("providersbroken")).isEmpty());
+        QCOMPARE(countResults(search, QStringLiteral("providersbroken:general"), QStringLiteral("rule:42")), 0);
+        // Its page is found, as the placeholder that says why, so its results
+        // would have been there to find.
+        QVERIFY(!findResult(search, QStringLiteral("General"), QStringLiteral("providersbroken:general"), QString())
+                     .isEmpty());
+    }
+
+    void searchLeavesOutWhatAProviderListsOnAnotherPage()
+    {
+        // strayprovider lists an entity on a page that is neither its own nor
+        // one it extends. The host leaves it out, saying so once, and keeps
+        // the entry on its own page.
+        Harness h({QStringLiteral("strayprovider")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QTest::ignoreMessage(QtWarningMsg,
+                             exactly(QStringLiteral("FacetHost: module strayprovider lists search entries on page "
+                                                    "elsewhere:page which is neither its own nor one it extends; they "
+                                                    "are left out")));
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("neither its own nor one it extends")));
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("dropping search entry")));
+        search.setQuery(QStringLiteral("Dynamic"));
+        QCOMPARE(h.host->state(QStringLiteral("strayprovider")), std::optional<State>(State::Loaded));
+        QCOMPARE(countResults(search, QStringLiteral("strayprovider:general"), QStringLiteral("list")), 1);
+        QCOMPARE(countResults(search, QStringLiteral("elsewhere:page"), QStringLiteral("rule:42")), 0);
+        // A rebuild leaves it out again, without saying so again.
+        search.invalidate();
+        QCOMPARE(countResults(search, QStringLiteral("strayprovider:general"), QStringLiteral("list")), 1);
+    }
+
+    void aDeletedSearchProviderIsNoLongerAsked()
+    {
+        FixtureState fixtures;
+        Harness h({QStringLiteral("providerobject")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providerobject")), std::optional<State>(State::Loaded));
+        QCOMPARE(countResults(search, QStringLiteral("providerobject:general"), QStringLiteral("rule:42")), 1);
+
+        delete qApp->property("fakeProviderObject").value<QObject*>();
+        QVERIFY(h.host->searchProviders(QStringLiteral("providerobject")).isEmpty());
+        search.invalidate();
+        QCOMPARE(countResults(search, QStringLiteral("providerobject:general"), QStringLiteral("rule:42")), 0);
+    }
+
+    void aSecondHostLoadingTheSameFileKeepsTheFirstHostsProvider()
+    {
+        // Two hosts in one process loading one file get one root object, and
+        // so one registerInto per host. The provider is made once, so the
+        // first host still asks a live one.
+        Harness h({QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+
+        ApplicationController otherController;
+        FacetHost other(&otherController);
+        other.setSearchPaths({{h.modules, PhosphorRegistry::PluginOrigin::Development}});
+        other.setSentinelPath(h.root.filePath(QStringLiteral("other-loading")));
+        other.setLiveReload(false);
+        other.setLocale(QLocale::c());
+        other.start();
+        QVERIFY(other.loadModule(QStringLiteral("providers")));
+        QCOMPARE(other.searchProviders(QStringLiteral("providers")).size(), 1);
+        QVERIFY(other.searchProviders(QStringLiteral("providers"))
+                == h.host->searchProviders(QStringLiteral("providers")));
+        search.invalidate();
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+    }
+
+    void aDestroyedHostTakesItsEntriesOutOfSearch()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("providers")});
+        QVERIFY2(h.ok, qPrintable(h.error));
+        SearchController search(&h.controller);
+        attachSearch(h, search);
+        h.host->start();
+        QVERIFY(!findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                            QStringLiteral("extender:top-a"))
+                     .isEmpty());
+        search.setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 1);
+
+        // The standing query's results lose the host's entries as it goes,
+        // with no new query, and the modules' providers are not asked again.
+        h.host.reset();
+        QCOMPARE(countResults(search, QStringLiteral("providers:general"), QStringLiteral("rule:42")), 0);
+        QVERIFY(findResult(search, QStringLiteral("Top A"), QStringLiteral("good:general"),
+                           QStringLiteral("extender:top-a"))
+                    .isEmpty());
+        // The pages stay, as the controller's.
+        QVERIFY(!findResult(search, QStringLiteral("General"), QStringLiteral("good:general"), QString()).isEmpty());
+    }
+
+    void aHostOutlivesItsSearchController()
+    {
+        Harness h({QStringLiteral("good"), QStringLiteral("extender"), QStringLiteral("providers")}, QString(), true);
+        QVERIFY2(h.ok, qPrintable(h.error));
+        auto search = std::make_unique<SearchController>(&h.controller);
+        attachSearch(h, *search);
+        h.host->start();
+        search->setQuery(QStringLiteral("Dynamic entity"));
+        QCOMPARE(h.host->state(QStringLiteral("providers")), std::optional<State>(State::Loaded));
+        search.reset();
+
+        // Loads, a module arriving, extensions changing and the host going
+        // all carry on without it.
+        h.controller.setCurrentPageId(QStringLiteral("good:general"));
+        QCOMPARE(h.host->state(QStringLiteral("extender")), std::optional<State>(State::Loaded));
+        QVERIFY(stage(h.modules, QStringLiteral("extender2"), QStringLiteral("extender2")));
+        QTRY_COMPARE_WITH_TIMEOUT(h.host->state(QStringLiteral("extender2")), std::optional<State>(State::Loaded),
+                                  10000);
+        h.host.reset();
+    }
+
+    void everySpellingOfAFileSharesItsBackend()
     {
         // real/config.json, a link to that file, and a link to a directory
         // under real/ followed by "..", which the OS resolves to real/ and
