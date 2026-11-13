@@ -135,17 +135,11 @@ ColumnLayout {
 
         objectName: "facet-extension-section"
         Layout.fillWidth: true
-        visible: root.errorText.length === 0
-        active: root.extension.error === undefined
-        Component.onCompleted: {
-            if (root.extension.qmlSource !== undefined) {
-                sectionLoader.setSource(root.extension.qmlSource, {
-                    "domain": root.extension.domain,
-                    "settingsApp": root.settingsApp
-                });
-            }
+        visible: !root.failed && !root._domainGone && sectionLoader.status === Loader.Ready
+        onLoaded: {
+            PhosphorLoaderHelpers.bindItemWidthToLoader(sectionLoader);
+            PhosphorLoaderHelpers.injectIfAssignable(sectionLoader.item, "settingsApp", root.settingsApp);
         }
-        onLoaded: PhosphorLoaderHelpers.bindItemWidthToLoader(sectionLoader)
     }
 
     Kirigami.InlineMessage {

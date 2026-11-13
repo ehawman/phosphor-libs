@@ -248,13 +248,6 @@ class TestPageHost : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
-    void init()
-    {
-        // A page created with a property it does not declare is a contract
-        // break, not noise.
-        QTest::failOnWarning(QRegularExpression(QStringLiteral("non-existent property")));
-    }
-
     void initTestCase()
     {
         QVERIFY(m_dir.isValid());

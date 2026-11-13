@@ -30,9 +30,9 @@ Item {
      *  usable file location to trace it to. */
     required property ApplicationController settingsApp
 
-    readonly property string _name: root.controller ? root.controller.moduleName : ""
-    readonly property bool _failed: root.controller !== null && root.controller.failed
-    readonly property bool _disabled: root.controller !== null && root.controller.disabledAfterCrash
+    readonly property string _name: root.controller.moduleName
+    readonly property bool _failed: root.controller.failed
+    readonly property bool _disabled: root.controller.disabledAfterCrash
 
     // A long reason can make the message taller than the page, so it scrolls
     // rather than spill over the chrome around the page.
