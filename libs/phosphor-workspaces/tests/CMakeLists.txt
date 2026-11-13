@@ -8,7 +8,13 @@
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
-include(${CMAKE_SOURCE_DIR}/cmake/PhosphorTestIsolation.cmake)
+# The workspace-map, reconciler, ledger and VirtualDesktopManager suites.
+# Headless: the WorkspaceMap is a pure value type, and the WorkspaceReconciler's
+# and the manager's inputs are plain calls (no D-Bus, no KWin), so the suites
+# drive scripted notification sequences directly. The reconciler's ledger
+# expiry and destroy debounce run on timers, so those suites need a running
+# event loop, which a QCoreApplication supplies without a platform plugin.
+# Every suite uses QTEST_GUILESS_MAIN, and nothing here links Qt6::Gui.
 function(pw_add_test _name)
     add_executable(${_name} ${ARGN})
     set_target_properties(${_name} PROPERTIES AUTOMOC ON)
@@ -24,7 +30,19 @@ function(pw_add_test _name)
     set_tests_properties(${_name} PROPERTIES LABELS "phosphorworkspaces")
 endfunction()
 
-pw_add_test(test_workspace_map test_workspace_map.cpp)
-pw_add_test(test_workspace_reconciler test_workspace_reconciler.cpp)
-pw_add_test(test_workspace_ledger test_workspace_ledger.cpp)
-pw_add_test(test_virtualdesktopmanager test_virtualdesktopmanager.cpp)
+pw_add_test(pw_test_workspace_map test_workspace_map.cpp)
+pw_add_test(pw_test_workspace_reconciler test_workspace_reconciler.cpp)
+pw_add_test(pw_test_workspace_ledger test_workspace_ledger.cpp)
+pw_add_test(pw_test_virtualdesktopmanager test_virtualdesktopmanager.cpp)
+
+# The ActivityManager suite drives the manager against a fake activity service,
+# so it has nothing to test in a build without the activities library.
+if(TARGET Plasma::Activities OR TARGET KF6::Activities)
+    # The private bus matters more here than for most suites: the test registers a
+    # fake org.kde.ActivityManager, and on the ambient session bus it would either
+    # meet the real kactivitymanagerd (the test then skips) or stand in for it in
+    # the developer's own session. Qt6::DBus on top of the shared set, because the
+    # fake service is a QDBus object the test registers itself.
+    pw_add_test(pw_test_activitymanager test_activitymanager.cpp)
+    target_link_libraries(pw_test_activitymanager PRIVATE Qt6::DBus)
+endif()
