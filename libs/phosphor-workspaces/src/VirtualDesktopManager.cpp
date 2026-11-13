@@ -804,11 +804,28 @@ bool VirtualDesktopManager::perScreenModeActive() const
     return false;
 }
 
-void VirtualDesktopManager::updateScreenDesktop(const QString& screenId, int desktop)
+QString VirtualDesktopManager::liveScreenIdFor(const QString& screenId) const
 {
-    if (screenId.isEmpty() || desktop < 1) {
+    return m_renamedScreenIds.value(screenId, screenId);
+}
+
+QString VirtualDesktopManager::takeReportedScreenId(const QString& screenId)
+{
+    if (const auto alias = m_renamedScreenIds.constFind(screenId); alias != m_renamedScreenIds.constEnd()) {
+        return alias.value();
+    }
+    m_renamedScreenIds.removeIf([&screenId](QHash<QString, QString>::iterator alias) {
+        return alias.value() == screenId;
+    });
+    return screenId;
+}
+
+void VirtualDesktopManager::updateScreenDesktop(const QString& reportedScreenId, int desktop)
+{
+    if (reportedScreenId.isEmpty() || desktop < 1) {
         return;
     }
+    const QString screenId = takeReportedScreenId(reportedScreenId);
     if (m_screenDesktops.value(screenId, -1) == desktop) {
         return;
     }
@@ -819,6 +836,11 @@ void VirtualDesktopManager::updateScreenDesktop(const QString& screenId, int des
 void VirtualDesktopManager::removeScreenDesktop(const QString& screenId)
 {
     m_screenDesktops.remove(screenId);
+    // The output is gone, and with it any report its old spelling could
+    // still carry.
+    m_renamedScreenIds.removeIf([&screenId](QHash<QString, QString>::iterator alias) {
+        return alias.value() == screenId;
+    });
 }
 
 void VirtualDesktopManager::renameScreen(const QString& oldId, const QString& newId)
@@ -827,6 +849,18 @@ void VirtualDesktopManager::renameScreen(const QString& oldId, const QString& ne
     // seedScreenDesktop refuse one), so an empty oldId finds nothing below.
     if (newId.isEmpty() || oldId == newId) {
         return;
+    }
+    // The effect may still report under the old spelling (see the header), so
+    // it stays an alias of the new id. Whatever was aliased to the old id
+    // follows it, and the new id, live again, is nobody's old spelling now.
+    if (!oldId.isEmpty()) {
+        m_renamedScreenIds.remove(newId);
+        for (auto it = m_renamedScreenIds.begin(); it != m_renamedScreenIds.end(); ++it) {
+            if (it.value() == oldId) {
+                it.value() = newId;
+            }
+        }
+        m_renamedScreenIds.insert(oldId, newId);
     }
     const auto from = m_screenDesktops.constFind(oldId);
     if (from == m_screenDesktops.constEnd()) {
@@ -845,6 +879,35 @@ void VirtualDesktopManager::renameScreen(const QString& oldId, const QString& ne
     // new name, and the engines learn it under that name with no switch pass
     // and no OSD (F221).
     Q_EMIT screenDesktopSeeded(newId, desktop);
+}
+
+void VirtualDesktopManager::seedScreenDesktop(const QString& reportedScreenId, int desktop)
+{
+    if (reportedScreenId.isEmpty() || desktop < 1) {
+        return;
+    }
+    const QString screenId = takeReportedScreenId(reportedScreenId);
+    m_screenDesktops.insert(screenId, desktop);
+    Q_EMIT screenDesktopSeeded(screenId, desktop);
+}
+
+void VirtualDesktopManager::setBaselineDesktopIds(const QStringList& desktopIds)
+{
+    if (desktopIds.isEmpty()) {
+        return;
+    }
+    if (m_desktopIds.isEmpty()) {
+        // No snapshot yet: the first one compares against this.
+        m_baselineDesktopIds = desktopIds;
+        return;
+    }
+    // The snapshot is already here, so the stores it renumbers are keyed on
+    // the baseline's positions until this goes out. The per-screen mirror is
+    // not touched: every screen in it was reported in the live numbering.
+    const PhosphorEngine::DesktopRemap remap = PhosphorEngine::DesktopRemap::fromIds(desktopIds, m_desktopIds);
+    if (!remap.isIdentity()) {
+        Q_EMIT desktopsRenumbered(remap);
+    }
 }
 
 void VirtualDesktopManager::clampScreenDesktopsToCount()
