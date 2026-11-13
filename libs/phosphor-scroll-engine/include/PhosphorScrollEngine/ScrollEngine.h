@@ -946,8 +946,6 @@ public:
     void renumberDesktopsAfterRemoval(int removedDesktop) override;
     void remapDesktops(const PhosphorEngine::DesktopRemap& remap) override; // engine_desktopremap.cpp
     void pruneStatesForActivities(const QStringList& validActivities) override;
-    void reapDesktopState(int desktop) override;
-    void renumberDesktopState(const QHash<int, int>& oldToNew) override;
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
     /// The base release, plus the stashed columns the window holds on any other screen (engine_stashleave.cpp).
     void releaseWindowOffScreen(const QString& windowId, const QString& keepScreenId) override;
@@ -1275,41 +1273,48 @@ private:
     /// state would invalidate the live iterator. A caller must not assume the
     /// clear has landed by the time this returns.
     ///
-    /// It deliberately does NOT drop the mode-specific float markers or the
-    /// last-applied rects. Both are INPUTS to the daemon's windowsReleased
-    /// handler, which runs after this returns: it reads
-    /// isModeSpecificFloated() to decide whether a window still needs its
-    /// snap float cleared and its snap slot restored (and clears the marker
-    /// itself, per window), and the adaptor reads lastManagedRect() as the
-    /// float-back tile-rect poison guard. Clearing either here reports every
-    /// scroll-floated window as not-floated and the window stays floated at
-    /// its scroll-float geometry. The rects are reclaimed by
-    /// pruneStaleWindows instead. AutotileEngine documents the same contract
-    /// on releaseScreenStateForTeardown.
-    ///
-    /// @p clearScreenBookkeeping drops the SCREEN-keyed maps (order/focus
-    /// seeds, tab-strip latch) along with the state. False for the desktop
-    /// and activity prunes, where the screen SURVIVES and only one of its
-    /// contexts dies: clearing there would destroy the surviving contexts'
-    /// in-flight seed. Those callers run sweepStatelessScreenBookkeeping
-    /// instead, which clears the same maps only once a screen has no state
-    /// left at all. AutotileEngine's clearScreenOrderMaps flag is the twin.
-    void releaseScreenState(ScrollState* state, QStringList& releasedWindows, bool clearScreenBookkeeping = true);
-    /// The per-window side-map sweep every release path owes AFTER its
-    /// windowsReleased emit: exactly the two maps releaseScreenState
-    /// deliberately keeps alive for the daemon's handler (see the contract
-    /// above). Everything else a released window leaves behind — the unfloat
-    /// slot, the parked edge, the windowed-fullscreen and column-maximized
-    /// memories — is already gone by the time the release returns, so it is
-    /// not repeated here.
-    ///
-    /// ORDERING: call this after the emit, never before. The handler reads
-    /// isModeSpecificFloated() and lastManagedRect() synchronously.
-    void sweepReleasedWindowBookkeeping(const QStringList& releasedWindows);
-    /// Latch-guarded tab-strip clear: emits the "[]" payload once for a
-    /// screen that had a strip showing, no-op otherwise.
-    void clearTabStripsForScreen(const QString& screenId);
-    // engine_context.cpp
+    /// It deliberately does NOT drop the mode-specific float markers or the last-applied rects:
+    /// both are INPUTS to the daemon's windowsReleased handler, which reads isModeSpecificFloated()
+    /// (clearing it per window) and lastManagedRect() (the float-back poison guard). A fullscreen
+    /// HOLD is queued for announceReleasedFullscreenHolds, which fires before windowsReleased; the
+    /// daemon's passive-false arm clears the WTS bit but leaves an UNTRACKED window's marker alone,
+    /// so the handler still sees it. The rects of these still-live windows are reclaimed when a path
+    /// re-adopts the window (windowOpened, handoffReceive, an unfloat) or by the aliveness prune once
+    /// it dies; the removed-output prune and the displaced release drop them right after the handler.
+    /// AutotileEngine has the same. The committed extents (m_committedExtents) do go here: a released
+    /// window has left the engine, and an evacuee's were copied into the park first (parkOutput).
+    /// @p key is @p state's own key: the placement snapshot records the context being torn down, and is
+    /// taken only for a window whose primary membership is @p key, so a walk releasing several of a
+    /// window's contexts writes one record whatever order it visits them in. The per-window drops above
+    /// run only from the window's last live context (dropWindowBookkeeping's rule), so the primary's
+    /// snapshot still reads the unfloat slot (and its fullscreen hold) when a sibling context went first.
+    void releaseScreenState(const PhosphorEngine::PlacementStateKey& key, ScrollState* state,
+                            QStringList& releasedWindows);
+    /// The per-window drops releaseScreenState makes for a window leaving the engine (the unfloat
+    /// slot, with its fullscreen hold queued for announceReleasedFullscreenHolds, the committed
+    /// extents, the pending self-activations and declined-open marks, the parked-edge and
+    /// windowed-fullscreen apply memories). releaseScreenState runs it only from the window's last
+    /// live context, so a caller that then takes the window out of its surviving contexts
+    /// (setActiveScreens, finishDisplacedRelease) runs it again once they are gone, ahead of the
+    /// hold announcement. Idempotent.
+    void forgetReleasedWindowMemories(const QString& windowId);
+    /// Record @p windowId's placement from the strip that still holds it, preferring its primary,
+    /// for a displaced window about to be dropped from every context. Nothing is recorded when no
+    /// live state holds it, which leaves the snapshot releaseScreenState took.
+    void recordSurvivingPlacement(const QString& windowId);
+    /// capturePlacement's body against an explicit @p state and its @p key. capturePlacement takes
+    /// the window's primary membership; a teardown passes the state it is releasing, which for a
+    /// window on several desktops need not be that one.
+    std::optional<PhosphorEngine::WindowPlacement>
+    capturePlacementIn(const QString& windowId, const ScrollState* state,
+                       const PhosphorEngine::PlacementStateKey& key) const;
+    /// Shared per-window side-map sweep for the SILENT prune paths (desktop and activity teardown),
+    /// which emit no windowsReleased. A fullscreen hold found here is queued for
+    /// announceReleasedFullscreenHolds, which the prune runs after its reverse-map sweep; nothing else
+    /// reads the float marker or the last-applied rect. The closed-hold memory is not seeded here, so
+    /// a close while still fullscreen after a silent prune records the output rect. The removed-output
+    /// prune releases live windows and emits, so it goes through releaseScreenState instead.
+    void dropWindowBookkeeping(const PhosphorEngine::PlacementStateKey& key, const ScrollState* state);
     /// Consume @p windowId from a screen's mode-transition seed (marking it
     /// in m_consumedInitialOrder; the list itself keeps its positions) and
     /// drop both entries once every listed id is consumed — MUST run on
@@ -1459,10 +1464,10 @@ private:
     /// return, because updateViewForFocus leaves a fully visible column alone.
     /// A background key resolves everything against itself (see @p unseen):
     /// its gap rules, its override map and its own strip's column count for
-    /// smart gaps. The
-    /// screen's CURRENT key resolves exactly as layoutParamsForScreen does
-    /// (gaps asked for desktop 0, "what the screen shows now"), so under a
-    /// sticky pin the pinned key gets the gaps the apply used.
+    /// smart gaps. The screen's CURRENT key resolves exactly as
+    /// layoutParamsForScreen does (gaps asked for desktop 0, "what the screen
+    /// shows now"), so under a sticky pin the pinned key gets the gaps the
+    /// apply used.
     ///
     /// @param unseen What a background key with no override map of its own
     /// reads. Only a context the screen has shown has one (applyPerScreenConfig

@@ -6,8 +6,6 @@
 
 #include <algorithm>
 
-#include <PhosphorEngine/PerScreenStates.h>
-
 namespace PhosphorEngine {
 
 PlacementStateKey ScreenContextTracker::currentKeyForScreen(const QString& screenId) const
@@ -62,15 +60,10 @@ ContextChange ScreenContextTracker::setCurrentDesktopForScreen(const QString& sc
         // and a later GLOBAL setCurrentDesktop dragged its key onto a
         // desktop the screen was not showing (its state then read as
         // untracked until a re-push healed it, order-dependently).
-        // `changed` compares against the GLOBAL desktop, which is the value
-        // this entry displaces for an UNPINNED screen — so on the common path
-        // it reads as "the key's effective desktop moved". On a screen that
-        // already carries a sticky pin it does not: the pin outranks both, the
-        // key does not move at all, and `changed` can still report true.
-        // Consumers use it for logging and for engine-local context-switch
-        // bookkeeping, never to decide that state must migrate, so the
-        // over-report is inert. Establishing is never a switch, so armSwitch
-        // stays false either way.
+        // `changed` reports whether the key's EFFECTIVE desktop moved (a
+        // first push equal to the global changes nothing observable);
+        // establishing is never a switch, so armSwitch stays false either
+        // way.
         //
         // Not a missed arm in practice, and arming here would be actively
         // wrong. The effect pushes a desktop for EVERY output at daemon
@@ -151,36 +144,15 @@ void ScreenContextTracker::pruneDesktop(int removedDesktop)
     // keys use, so renumbering one without the other would leave a pin naming
     // a position whose content moved.
     //
-    // Only the sticky PIN is dropped. The per-output desktop entry is left
-    // alone even when it names the removed desktop, and that asymmetry is the
-    // point. The pin is this tracker's own bookkeeping, it outranks both other
-    // tiers, and a pin naming a destroyed desktop resolves keys onto state the
-    // engines just reaped — dropping it falls the screen back to a live value.
-    // The per-output entry is compositor truth the tracker cannot reconstruct,
-    // and the tier below it is the global desktop the daemon writes once at
-    // login. Erasing it is exactly the drop releaseScreenOwnership spends its
-    // doc warning about: every output that falls through lands on one shared
-    // desktop.
-    //
-    // Nothing re-establishes it either. The daemon's clamp only rewrites
-    // entries ABOVE the new count, so the screen sitting ON the dying desktop
-    // — the one whose entry matches here — is precisely the one the clamp
-    // never touches (Daemon::start's desktopCountChanged handler documents the
-    // same gap for a mid-list removal). Leaving the stale number is the better
-    // failure: it still names a real output's desktop position, the next
-    // setCurrentDesktopForScreen push corrects it when KWin relocates the
-    // screen, and the identity-based renumberDesktops pass below corrects it
-    // outright.
-    //
-    // m_currentDesktop is deliberately NOT touched, even when it names the
-    // removed desktop. There is no correct replacement to write: this path is
-    // count-based and does not know which desktop identity died, and the
-    // daemon never re-pushes the global (engines' setCurrentDesktop is called
-    // once at startup — every later change arrives per-output). Leaving the
-    // stale number is inert because the effect pushes a per-output desktop for
-    // every output at daemon registration, so currentKeyForScreen's tier-3
-    // fallback is unreachable while a screen exists. The identity-based
-    // renumberDesktops path below is where the global does get corrected.
+    // Dropping a per-output entry here is safe, and NOT in tension with
+    // releaseScreenOwnership's argument that the same entry must survive a mode
+    // leave. The difference is what re-establishes it. The daemon re-seeds each
+    // screen's desktop afterwards (Daemon::reseedScreenDesktopsAfterRenumber):
+    // KWin hands a screen that showed the removed desktop its successor, which
+    // takes the removed number, so nothing reports a change there (F799). On a
+    // mode leave nothing pushes at all, and the global desktop the lookup would
+    // fall back to is written once at startup — so there the drop is permanent
+    // and merges every output onto one desktop.
     for (auto it = m_screenDesktopOverride.begin(); it != m_screenDesktopOverride.end();) {
         if (it.value() == removedDesktop) {
             it = m_screenDesktopOverride.erase(it);
@@ -188,53 +160,78 @@ void ScreenContextTracker::pruneDesktop(int removedDesktop)
             ++it;
         }
     }
+    for (auto it = m_screenCurrentDesktop.begin(); it != m_screenCurrentDesktop.end();) {
+        if (it.value() == removedDesktop) {
+            it = m_screenCurrentDesktop.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
-void ScreenContextTracker::pruneActivity(const QString& removedActivity)
+void ScreenContextTracker::renumberDesktopsAfterRemoval(int removedDesktop)
 {
-    // The activity counterpart to pruneDesktop, and the mirror of the reason
-    // that one leaves the per-output desktop alone: here there IS a correct
-    // thing to write, namely nothing. An empty current activity is the tracker's
-    // own "no activity context" state (it is what the tracker starts in), and
-    // every consumer already handles a key with an empty activity dimension.
-    // Keeping the dead name instead would have currentKeyForScreen answer with
-    // an activity the engines just pruned, and PerScreenStates::forKey creates
-    // state lazily for whatever key it is handed — so the very next placement
-    // would rebuild a store under the removed activity.
-    if (removedActivity.isEmpty() || m_currentActivity != removedActivity) {
-        return;
-    }
-    m_currentActivity.clear();
-    m_activityContextEverSet = false;
-}
-
-void ScreenContextTracker::renumberDesktops(const QHash<int, int>& oldToNew)
-{
-    // Identity-based semantics, unlike pruneDesktop's count-based ones: the
-    // dynamic-workspaces reconciler computes the mapping from the KWin id-list
-    // delta, so a value here IS the same desktop under a new number. Absent
-    // values are untouched (their desktop did not shift). Runs in lockstep
-    // with the engines' state-map renumber so pins keep naming the desktop
-    // whose state they protect.
-    // Every setter here rejects desktop < 1 because KWin desktops are 1-based
-    // and a 0/negative would poison a pin that outranks both other tiers; a
-    // renumber must not be the one path that writes what those guards refuse.
-    // The refusal is all-or-nothing (desktopRenumberMappingIsValid): leaving
-    // one value on its old desktop while its siblings shift onto that same
-    // number is the collision this tracker's callers assume cannot happen.
-    if (oldToNew.isEmpty() || !desktopRenumberMappingIsValid(oldToNew)) {
-        return;
-    }
-    const auto remap = [&oldToNew](int desktop) {
-        return oldToNew.value(desktop, desktop);
+    // Plain in-place decrement: both maps hold a desktop number per screen,
+    // not a desktop-keyed bucket, so there is no collision to order around
+    // (unlike the engines' state stores, which must walk ascending).
+    // pruneDesktop has already dropped anything that named removedDesktop, so
+    // no value here can equal it.
+    const auto shift = [removedDesktop](QHash<QString, int>& map) {
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            if (it.value() > removedDesktop) {
+                --it.value();
+            }
+        }
     };
-    m_currentDesktop = remap(m_currentDesktop);
-    for (auto it = m_screenDesktopOverride.begin(); it != m_screenDesktopOverride.end(); ++it) {
-        it.value() = remap(it.value());
+    shift(m_screenDesktopOverride);
+    shift(m_screenCurrentDesktop);
+    // The global desktop is the startup seed every unpinned screen falls back
+    // to, so it follows the desktop it named rather than the number (F799).
+    if (m_currentDesktop > removedDesktop) {
+        --m_currentDesktop;
     }
-    for (auto it = m_screenCurrentDesktop.begin(); it != m_screenCurrentDesktop.end(); ++it) {
-        it.value() = remap(it.value());
+}
+
+void ScreenContextTracker::remapDesktops(const DesktopRemap& remap)
+{
+    if (remap.isIdentity()) {
+        return;
     }
+    // In place: each map holds one desktop per screen, so no write can land
+    // on an entry not yet visited.
+    for (auto it = m_screenDesktopOverride.begin(); it != m_screenDesktopOverride.end();) {
+        const int pinned = remap.map(it.value());
+        if (pinned < 1) {
+            it = m_screenDesktopOverride.erase(it);
+        } else {
+            it.value() = pinned;
+            ++it;
+        }
+    }
+    for (auto it = m_screenCurrentDesktop.begin(); it != m_screenCurrentDesktop.end();) {
+        const int shown = remap.successor(it.value());
+        if (shown < 1) {
+            it = m_screenCurrentDesktop.erase(it);
+        } else {
+            it.value() = shown;
+            ++it;
+        }
+    }
+    if (const int global = remap.successor(m_currentDesktop); global >= 1) {
+        m_currentDesktop = global;
+    }
+}
+
+int ScreenContextTracker::highestDesktop() const
+{
+    int highest = m_currentDesktop;
+    for (const int desktop : m_screenDesktopOverride) {
+        highest = std::max(highest, desktop);
+    }
+    for (const int desktop : m_screenCurrentDesktop) {
+        highest = std::max(highest, desktop);
+    }
+    return highest;
 }
 
 } // namespace PhosphorEngine

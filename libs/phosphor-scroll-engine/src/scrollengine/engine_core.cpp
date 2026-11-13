@@ -410,89 +410,6 @@ void ScrollEngine::setActiveScreenHint(const QString& screenId)
     }
 }
 
-void ScrollEngine::releaseScreenState(ScrollState* state, QStringList& releasedWindows, bool clearScreenBookkeeping)
-{
-    const QString screenId = state->screenId();
-    const QStringList windows = state->managedWindows();
-    // Snapshot each window's scrolling slot into the unified record BEFORE the
-    // state is torn down — the record is the single source of truth for
-    // cross-mode state, and stashStripStructure covers only the TILED
-    // structure, so without this a window floated in scrolling loses its
-    // floating slot across a mode round trip and comes back tiled with a stale
-    // slot.order. AutotileEngine::releaseScreenStateForTeardown does the same.
-    if (m_windowTracker) {
-        for (const QString& windowId : windows) {
-            if (auto record = capturePlacement(windowId)) {
-                m_windowTracker->placementStore().record(*record);
-            }
-        }
-    }
-    // Only the unfloat-slot memory dies here. The float markers and the
-    // last-applied rects are inputs to the daemon's windowsReleased handler,
-    // which has not run yet — see the contract on the declaration.
-    // The pending self-activation entries and the declined-open marks go
-    // too, for windowClosed's reason: a released window's echo can never be
-    // answered while the screen sits in another mode, and a stale entry (or
-    // mark) would eat the first genuine focus report when the window comes
-    // back to scrolling. The parked-edge and windowed-fullscreen memories go
-    // for the eviction symmetry every other exit path holds: neither is an
-    // input to windowsReleased, windowClosed cannot sweep them later
-    // (stateForWindow answers null after this), and pruneStaleWindows only
-    // runs once per session at bring-up.
-    for (const QString& windowId : windows) {
-        m_floatRestore.remove(windowId);
-        m_pendingSelfActivations.removeAll(windowId);
-        m_declinedOpenFocus.remove(windowId);
-        m_parkedScrollEdge.remove(windowId);
-        m_lastAppliedWindowedFs.remove(windowId);
-    }
-    releasedWindows.append(windows);
-    if (!clearScreenBookkeeping) {
-        // A sibling context of this screen is still live and owns these maps
-        // (see the declaration): the caller sweeps them through
-        // sweepStatelessScreenBookkeeping once the screen has no state left.
-        state->deleteLater();
-        return;
-    }
-    // Per-screen bookkeeping dies with the state: a stale seed must not
-    // replay on re-entry, and the tab-strip overlay must be told to clear —
-    // no relayout will ever run for a departed screen to do it.
-    m_pendingInitialOrder.remove(screenId);
-    m_consumedInitialOrder.remove(screenId);
-    // Same reasoning for the focus seed: it is scoped to the transition that
-    // captured it, so a state teardown ends its validity whether or not any
-    // burst consumed it.
-    m_pendingInitialFocus.remove(screenId);
-    // Latch and payload cleared inline (plain containers, safe), but the
-    // broadcast is DEFERRED: this function runs from inside
-    // PerScreenStates::removeStatesIf's iteration over m_states, and a
-    // consumer slot that touched the engine's state map synchronously would
-    // invalidate the live iterator. All eight clearTabStripsForScreen call
-    // sites are outside the state map's own iteration and emit directly.
-    m_lastTabStripPayload.remove(screenId);
-    if (m_screensWithTabStrips.remove(screenId)) {
-        QMetaObject::invokeMethod(
-            this,
-            [this, screenId]() {
-                // Re-checked at DELIVERY time. If the screen re-acquired a
-                // strip between the inline latch clear and this callback (it
-                // left scrolling and came back in the same daemon pass, then
-                // any synchronous applyLayout ran ahead of the event queue),
-                // applyLayout has already re-emitted the live payload and
-                // re-set the latch. Firing the stale "[]" last would then be
-                // final: m_lastTabStripPayload still holds the live payload,
-                // so applyLayout's emit-on-change gate suppresses every
-                // re-emit and the tab-strip indicator stays missing until the
-                // payload genuinely changes.
-                if (!m_screensWithTabStrips.contains(screenId)) {
-                    Q_EMIT tabStripsChanged(screenId, QStringLiteral("[]"));
-                }
-            },
-            Qt::QueuedConnection);
-    }
-    state->deleteLater();
-}
-
 StashedStrip
 ScrollEngine::buildStashFromState(const ScrollState* state,
                                   std::optional<PhosphorProtocol::ScrollAxis> preResolvedFallbackAxis) const
@@ -883,9 +800,10 @@ bool ScrollEngine::restoreFromStripStash(ScrollState* state, const PhosphorEngin
     const int anchorBeforeInsert = state->strip().viewAnchor();
     const bool detachedBeforeInsert = state->strip().viewDetached();
     // And how far that view hung past either end of the strip, with whether
-    // the centering policy put it there, for the hand-back below (C115, C116).
+    // the centering policy put it there, for the hand-back below (C115, C116,
+    // C125).
     const ScrollStrip::ViewOverhang overhangBeforeInsert = state->strip().viewOverhang(params);
-    const bool policyCenteredBeforeInsert = state->strip().isCenteringActiveColumn(params);
+    const bool policyCenteredBeforeInsert = !detachedBeforeInsert && state->strip().isCenteringActiveColumn(params);
     const StashedColumn& sc = stash.at(colIdx);
     bool inserted = false;
     // A stashed sibling already present re-locates the live column — the
@@ -1065,11 +983,17 @@ bool ScrollEngine::restoreFromStripStash(ScrollState* state, const PhosphorEngin
     // first or last column hangs past the strip's leading or trailing end on
     // purpose (centerActiveColumn stores it unclamped), and a late arrival
     // under the user's view keeps it as a viewCarried entry would (C115). An
-    // overhang the centering POLICY made is not kept: the lone-column rule
-    // centers a strip of one column, and once a neighbour lands the rule no
-    // longer holds, so a view it centered would leave dead space before the
-    // first column (C116); the Always policy re-centers on the next layout
-    // pass whatever is handed back here.
+    // overhang an ATTACHED view had under Always or the lone-column rule is
+    // the policy's and is not kept: the lone-column rule centers a strip of
+    // one column, and once a neighbour lands the rule no longer holds, so a
+    // view it centered would leave dead space before the first column (C116),
+    // and Always re-centers an attached view on the next layout pass. A
+    // DETACHED view's overhang is the user's pan, which updateViewForFocus
+    // never re-derives, so it is kept under every policy (C125). An overhang
+    // the OnOverflow policy made is kept as the user's too: it is the same
+    // anchor the centerColumn verb stores, and nothing tells the two apart,
+    // so a late insert can leave that dead space until the next focus change
+    // (C124).
     const bool stashedViewApplies = stashStrip.viewCarried && stashStrip.axis == params.axis.axis();
     if (focusRestoredEarlier) {
         if (!focusBeforeInsert.isEmpty() && state->strip().containsWindow(focusBeforeInsert)) {

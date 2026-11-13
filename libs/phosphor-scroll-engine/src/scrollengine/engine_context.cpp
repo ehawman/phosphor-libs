@@ -319,136 +319,26 @@ bool ScrollEngine::migrateStateKey(const PhosphorEngine::PlacementStateKey& oldK
         if (!moved.blueprintIdentity.isValid() && displaced.blueprintIdentity.isValid()) {
             moved.blueprintIdentity = displaced.blueprintIdentity;
         }
-        bool allSticky = true;
-        for (const QString& wid : managed) {
-            if (!isWindowSticky(wid)) {
-                allSticky = false;
-                break;
-            }
-        }
-        if (allSticky) {
-            if (!m_context.hasStickyPin(screenId)) {
-                m_context.setStickyPin(screenId, key.desktop);
-                qCInfo(lcScrollEngine) << "Pinning screen" << screenId << "to desktop" << key.desktop << "(all"
-                                       << managed.size() << "windows sticky)";
-            }
-        } else if (m_context.hasStickyPin(screenId)) {
-            const int pinnedDesktop = m_context.takeStickyPin(screenId);
-            qCInfo(lcScrollEngine) << "Unpinning screen" << screenId << "from desktop" << pinnedDesktop;
-            // Migrate the strip to the screen's CURRENT desktop key (the pin
-            // was just removed, so currentKeyForScreen resolves the true
-            // effective desktop). Same terms as AutotileEngine: the pinned
-            // state holds the actual windows, so a placeholder created at
-            // the target key by a transient lookup is discarded.
-            const PhosphorEngine::PlacementStateKey newKey = currentKeyForScreen(screenId);
-            if (pinnedDesktop != newKey.desktop) {
-                const PhosphorEngine::PlacementStateKey oldKey{screenId, pinnedDesktop, m_context.currentActivity()};
-                // A live preview's captured keys are plain copies that
-                // rekeyWindows cannot rewrite — migrating under it would
-                // strand the preview on the dead key and commit would then
-                // materialise a fresh empty state there. Every sibling
-                // context-mutating path unwinds the preview the same way.
-                if (m_dragInsertPreview
-                    && (m_dragInsertPreview->targetKey == oldKey
-                        || (m_dragInsertPreview->hadPriorState && m_dragInsertPreview->priorKey == oldKey))) {
-                    cancelDragInsertPreview();
-                }
-                if (ScrollState* migrated = m_states.stateForKey(oldKey)) {
-                    if (ScrollState* existing = m_states.stateForKey(newKey)) {
-                        // Normally a placeholder a transient lookup created,
-                        // and empty. If it is NOT, its windows are real and
-                        // discarding the state silently would leave them
-                        // tracked at a key nothing holds, with no
-                        // windowsReleased for the daemon's restore consumers.
-                        // Hand them back through the FULL release, matching
-                        // pruneStatesForRemovedScreen: the placement-record
-                        // snapshot and the unfloat-slot drop happen inside
-                        // releaseScreenState, the float markers and
-                        // last-applied rects survive for the handler, and the
-                        // emit + final sweep run after the loop.
-                        if (!existing->managedWindows().isEmpty()) {
-                            qCWarning(lcScrollEngine)
-                                << "updateStickyScreenPins: releasing" << existing->managedWindows().size()
-                                << "window(s) held by the state the unpin migration displaced on" << screenId;
-                            displacedScreens.insert(screenId);
-                        }
-                        // RELEASE FIRST, then unhook. releaseScreenState's
-                        // placement snapshot goes through capturePlacement ->
-                        // stateForWindow, which resolves the window's reverse-map
-                        // key and then looks THAT key up in the forward map. Take
-                        // the state out first and every one of those lookups
-                        // misses, so capturePlacement returns nullopt for every
-                        // displaced window and not one record is written — the
-                        // exact loss the comment above says this arm prevents.
-                        // removeStatesIf documents the same ordering ("invoke
-                        // onRemove BEFORE dropping the entry") for its callers.
-                        releaseScreenState(existing, displacedWindows);
-                        m_states.takeState(newKey);
-                    }
-                    m_states.takeState(oldKey);
-                    m_states.insertState(newKey, migrated);
-                    m_states.rekeyWindows(oldKey, newKey);
-                    // The stash maps are keyed by context too — left at the
-                    // old key they become unreachable (no live context
-                    // resolves it) until a prune reaps them, and a restore
-                    // for the new key finds nothing. Move-only-if-vacant:
-                    // the new key can already hold a stash awaiting
-                    // re-adoption, and clobbering it would lose those
-                    // pending restores — in that case the old-key entry
-                    // stays for the prunes, exactly the pre-fix behaviour.
-                    // "Vacant" means no STRUCTURE: a cursor-only carrier at
-                    // the new key (an all-floating exit's stash) holds no
-                    // windows to lose, so a structural stash moves over it and
-                    // absorbs its cursor with qMax rather than dropping it.
-                    if (m_stripStash.contains(oldKey) && m_stripStash.value(newKey).isEmpty()) {
-                        StashedStrip moved = m_stripStash.take(oldKey);
-                        moved.blueprintCursor = qMax(moved.blueprintCursor, m_stripStash.value(newKey).blueprintCursor);
-                        m_stripStash.insert(newKey, moved);
-                        // The consumed set travels WITH its stash, and a set
-                        // already sitting at the new key goes with the carrier
-                        // being replaced: left under a freshly inserted stash it
-                        // would mask those ids at restoreFromStripStash's guard.
-                        // Hygiene rather than a live defect (every producer of a
-                        // column-less stash clears its consumed set too), but the
-                        // two maps are one entry in two halves and move as one.
-                        m_stripStashConsumed.remove(newKey);
-                        if (m_stripStashConsumed.contains(oldKey)) {
-                            m_stripStashConsumed.insert(newKey, m_stripStashConsumed.take(oldKey));
-                        }
-                    }
-                    // The mid-burst deferred-apply marker is context-keyed too:
-                    // left at the old key the burst-end drain meets a key the
-                    // screen no longer resolves to and takes its skip arm,
-                    // silently dropping the deferred apply and its
-                    // focusWindowAfter (and, when no live key remains for the
-                    // screen in that burst, the focus seed with it).
-                    // MERGED, not move-only-if-vacant: the map's sole writer
-                    // (windowOpened's burst arm) combines with `||`, so a stored
-                    // false carries no information that should outrank a
-                    // migrated true, and a refused old-key entry has no later
-                    // path back.
-                    if (m_burstPendingApplies.contains(oldKey)) {
-                        m_burstPendingApplies[newKey] =
-                            m_burstPendingApplies.value(newKey) || m_burstPendingApplies.take(oldKey);
-                    }
-                    // The per-context rule/template overrides move with the
-                    // state for the same reason: left at the old key the
-                    // migrated strip resolves no template, no preset
-                    // vocabulary and no axis override until the daemon's next
-                    // per-pass push re-seeds them, and its blueprint identity
-                    // compare meets an empty blueprint in the meantime. Same
-                    // move-only-if-vacant rule as the stash above — a map
-                    // already sitting at the new key was resolved FOR that
-                    // context and outranks the one being migrated into it.
-                    // An EMPTY map counts as vacant: the daemon pushes {} for
-                    // every scrolling context that resolves nothing, so
-                    // presence alone no longer says the context was resolved
-                    // to anything worth outranking the migrated map.
-                    if (m_perScreenOverrides.contains(oldKey) && m_perScreenOverrides.value(newKey).isEmpty()) {
-                        m_perScreenOverrides.insert(newKey, m_perScreenOverrides.take(oldKey));
-                    }
-                    qCInfo(lcScrollEngine) << "Migrated screen" << screenId << "strip from desktop" << pinnedDesktop
-                                           << "to" << newKey.desktop;
+        // The consumed marker is merged the same way the cursor above was,
+        // NOT moved over the top of the destination's. Both sets name ids
+        // already restored out of the stash at their key, and the two stashes
+        // just became one, so the union is what that one entry has had
+        // restored. A plain overwrite dropped the displaced entry's half and a
+        // plain move would have been unreachable for it.
+        //
+        // Intersected with the merged entry's own ids, because
+        // restoreFromStripStash drops the pair once the consumed set reaches
+        // tileCount(). An id from the displaced entry that names no tile here
+        // would inflate the count against a smaller total and retire a stash
+        // that still has tiles waiting to be claimed. Every writer of this set
+        // keeps it a subset of its stash; the intersect is what preserves that.
+        QSet<QString> mergedConsumed = m_stripStashConsumed.take(oldKey);
+        mergedConsumed.unite(m_stripStashConsumed.take(newKey));
+        if (!mergedConsumed.isEmpty()) {
+            QSet<QString> stillStashed;
+            for (const StashedColumn& column : std::as_const(moved.columns)) {
+                for (const StashedTile& tile : column.tiles) {
+                    stillStashed.insert(tile.windowId);
                 }
             }
             mergedConsumed.intersect(stillStashed);
@@ -524,19 +414,21 @@ void ScrollEngine::finishDisplacedRelease(QStringList& displacedWindows, const Q
         });
         announceReleasedFullscreenHolds();
         Q_EMIT windowsReleased(displacedWindows, displacedScreens);
-        sweepReleasedWindowBookkeeping(displacedWindows);
-    }
-}
-
-void ScrollEngine::sweepReleasedWindowBookkeeping(const QStringList& releasedWindows)
-{
-    // See the declaration for the ordering contract, and for why this is only
-    // two maps: releaseScreenState has already dropped the unfloat slot, the
-    // parked edge and the windowed-fullscreen / column-maximized memories, and
-    // every caller here builds its list out of exactly that release.
-    for (const QString& windowId : releasedWindows) {
-        m_lastAppliedRect.remove(windowId);
-        m_scrollFloatedWindows.remove(windowId);
+        // Only NOW may the per-window side maps go — the handler above has
+        // consumed the float markers and the last-applied rects (same
+        // ordering contract as pruneStatesForRemovedScreen).
+        for (const QString& windowId : std::as_const(displacedWindows)) {
+            m_lastAppliedRect.remove(windowId);
+            m_lastAppliedWindowedFs.remove(windowId);
+            m_lastAppliedMaximizedToEdges.remove(windowId);
+            m_parkedScrollEdge.remove(windowId);
+            m_scrollFloatedWindows.remove(windowId);
+        }
+    } else {
+        // Drain even when the re-entrant filter emptied the set: an id this
+        // release collected must not carry to an unrelated later one, where
+        // the daemon would clear a re-held window's marker.
+        announceReleasedFullscreenHolds();
     }
 }
 
@@ -561,23 +453,18 @@ QSet<int> ScrollEngine::desktopsWithActiveState() const
     for (auto it = states.cbegin(); it != states.cend(); ++it) {
         desktops.insert(it.key().desktop);
     }
-    // The aux maps count too, and not only the state map. This set is the
-    // ENTRY GATE for the count-based reap in Daemon::start's
-    // desktopCountChanged handler, which reaps only the desktops named here.
-    // A desktop can legitimately hold no ScrollState while still holding a
-    // stashed strip (a screen that left scrolling mode stashes its structure)
-    // or per-screen overrides pushed before any window arrived. Leaving those
-    // unnamed means they survive the desktop's death, and pruneStatesForDesktop
-    // spells out the harm: KWin hands the index out again, so the next desktop
-    // to take it resolves the deleted desktop's template. Dormant while
-    // dynamic workspaces are on, because that path reaps by identity for every
-    // removed desktop regardless of state, but the legacy path is still live
-    // whenever the feature is off.
-    for (auto it = m_stripStash.cbegin(); it != m_stripStash.cend(); ++it) {
-        desktops.insert(it.key().desktop);
-    }
-    for (auto it = m_perScreenOverrides.cbegin(); it != m_perScreenOverrides.cend(); ++it) {
-        desktops.insert(it.key().desktop);
+    // A parked strip and a grant sit where the prune of the output took the
+    // state, and the daemon's count prune reaches only the desktops listed
+    // here (F1100).
+    if (m_evacueePark) {
+        for (const auto& contexts : std::as_const(m_evacueePark->byOutput)) {
+            for (auto it = contexts.cbegin(); it != contexts.cend(); ++it) {
+                desktops.insert(it.key().desktop);
+            }
+        }
+        for (auto it = m_evacueePark->grants.cbegin(); it != m_evacueePark->grants.cend(); ++it) {
+            desktops.insert(it.key().desktop);
+        }
     }
     return desktops;
 }
@@ -597,6 +484,62 @@ void ScrollEngine::consumePendingInitialOrder(const QString& screenId, const QSt
     if (consumed.size() >= it->size()) {
         m_pendingInitialOrder.erase(it);
         m_consumedInitialOrder.remove(screenId);
+    }
+}
+
+void ScrollEngine::dropWindowBookkeeping(const PhosphorEngine::PlacementStateKey& key, const ScrollState* state)
+{
+    // Shared sweep for every state-destruction path: the per-window side
+    // maps must die with the state or they grow unbounded and
+    // lastManagedRect keeps answering for windows whose context is gone —
+    // the float-back poison-guard input (mirrors the autotile prunes'
+    // in-callback drops).
+    //
+    // Per membership: a window that still holds a column on another of
+    // this screen's desktops keeps its per-window memos (its unfloat slot,
+    // its mode-float marker), because those describe a window that is
+    // still live here, not the context that is dying.
+    m_contextRectMemory.remove(key);
+    m_contextParkedEdge.remove(key);
+    const QStringList windows = state->managedWindows();
+    for (const QString& windowId : windows) {
+        // A membership survives only if its state is still live. In a sweep
+        // that reaps several of a window's contexts at once (an activity
+        // going away takes every desktop of it), the earlier ones are already
+        // out of the forward map by the time the later ones are visited, so
+        // a raw membership count would keep the memos of a window with no
+        // context left.
+        bool survives = false;
+        for (const PhosphorEngine::PlacementStateKey& other : m_states.membershipsForWindow(windowId)) {
+            if (other != key && m_states.stateForKey(other)) {
+                survives = true;
+                break;
+            }
+        }
+        if (survives) {
+            continue;
+        }
+        m_lastAppliedRect.remove(windowId);
+        m_lastAppliedWindowedFs.remove(windowId);
+        m_lastAppliedMaximizedToEdges.remove(windowId);
+        m_parkedScrollEdge.remove(windowId);
+        rememberReleasedFullscreenHold(windowId); // announced at the end of the silent prune
+        m_floatRestore.remove(windowId);
+        m_scrollFloatedWindows.remove(windowId);
+        // The window has lost its last context here: a window still alive
+        // re-enters wherever KWin puts it as a fresh arrival, which is a move
+        // to another context, and its client answers there afresh.
+        forgetCommittedExtents(windowId);
+        // The dying context's windows can never answer their queued echoes;
+        // a stale entry would swallow the first genuine focus of a reused
+        // id (windowClosed and releaseScreenState sweep the same way).
+        m_pendingSelfActivations.removeAll(windowId);
+        m_pendingSelfActivationQueuedAt.remove(windowId);
+        // Identical reasoning, and the same reused-id hazard: a declined-open
+        // marker left behind swallows the first genuine focus the next window
+        // to take this id receives. Unlike its sibling above it carries no
+        // size cap, so this sweep is the only thing bounding it here.
+        m_declinedOpenFocus.remove(windowId);
     }
 }
 
@@ -665,37 +608,14 @@ void ScrollEngine::pruneStatesForDesktop(int removedDesktop)
         cancelDragInsertPreview();
     }
     QSet<QString> touchedScreens;
-    QStringList releasedWindows;
-    QSet<QString> releasedScreens;
     m_states.removeStatesIf(
         [removedDesktop](const PhosphorEngine::PlacementStateKey& key, ScrollState*) {
             return key.desktop == removedDesktop;
         },
-        [this, &touchedScreens, &releasedWindows, &releasedScreens](const PhosphorEngine::PlacementStateKey& key,
-                                                                    ScrollState* state) {
+        [this, &touchedScreens](const PhosphorEngine::PlacementStateKey& key, ScrollState* state) {
             touchedScreens.insert(key.screenId);
-            releasedScreens.insert(key.screenId);
-            // Through the FULL release, not a bare bookkeeping drop. Dynamic
-            // workspaces made this a POPULATED-context reap: a destroyed
-            // desktop's windows are ALIVE (KWin relocates them), so a bare drop
-            // threw each one's scrolling slot away on the way out. What the full
-            // release buys is the capturePlacement snapshot into the unified
-            // placement record — the single source of truth for cross-mode
-            // state, and the only thing that carries a window's scrolling slot
-            // (its floating slot included) across the release — plus the
-            // per-window side-map sweep the emit orders at the tail.
-            // The announcement itself is not the reason: the daemon's
-            // windowsReleased handler treats a desktop reap as a continue. Both
-            // siblings' desktop prunes already do this (AutotileEngine via
-            // releaseScreenStateForTeardown), and this engine's own
-            // removed-screen prune is the same shape.
-            //
-            // clearScreenBookkeeping=false: the SCREEN survives this prune,
-            // only one of its desktop contexts dies, so its seed and
-            // tab-strip maps belong to the surviving contexts.
-            // sweepStatelessScreenBookkeeping below clears them if this was
-            // the screen's last state, which is the pre-existing behaviour.
-            releaseScreenState(state, releasedWindows, /*clearScreenBookkeeping=*/false);
+            dropWindowBookkeeping(key, state);
+            state->deleteLater();
         });
     m_states.removeWindowsIf([removedDesktop](const QString&, const PhosphorEngine::PlacementStateKey& key) {
         return key.desktop == removedDesktop;
@@ -721,103 +641,26 @@ void ScrollEngine::pruneStatesForDesktop(int removedDesktop)
     for (auto it = m_perScreenOverrides.begin(); it != m_perScreenOverrides.end();) {
         it = it.key().desktop == removedDesktop ? m_perScreenOverrides.erase(it) : std::next(it);
     }
-    // The context-keyed burst markers go with the desktop. Swept HERE rather
-    // than in reapDesktopState so the count-based caller (Daemon::start's
-    // desktopCountChanged sweep, live whenever dynamic workspaces are off)
-    // gets it too. endArrivalBurst does drain a dead key (it moves the WHOLE
-    // map out), but it drains it through the skip arm, which — when no live key
-    // for that screen shares the burst — also drops the screen's focus seed. A
-    // marker left here therefore rides into the next unrelated burst and eats a
-    // seed captured for a transition it has nothing to do with.
-    for (auto it = m_burstPendingApplies.begin(); it != m_burstPendingApplies.end();) {
-        it = it.key().desktop == removedDesktop ? m_burstPendingApplies.erase(it) : std::next(it);
-    }
-    // The emit and its side-map sweep go LAST, matching
-    // pruneStatesForRemovedScreen: windowsReleased is synchronous, so a handler
-    // that re-enters the engine must not observe a half-swept prune.
-    if (!releasedWindows.isEmpty()) {
-        Q_EMIT windowsReleased(releasedWindows, releasedScreens);
-        sweepReleasedWindowBookkeeping(releasedWindows);
-    }
-}
-
-void ScrollEngine::reapDesktopState(int desktop)
-{
-    // Identity-based entry point. The count-based prune already sweeps
-    // everything a destroyed desktop leaves in this engine, the burst markers
-    // included, so this is a straight delegation.
-    pruneStatesForDesktop(desktop);
-}
-
-void ScrollEngine::renumberDesktopState(const QHash<int, int>& oldToNew)
-{
-    // The validity gate runs FIRST, before any side effect. Every callee below
-    // refuses a mapping with a target under 1 whole (desktopRenumberMappingIsValid),
-    // so reaching them with one would leave the preview cancelled and the dirty
-    // marks emitted for a pass in which nothing moved. Gating here keeps a
-    // refused renumber a true no-op, and keeps the warning to one line.
-    if (oldToNew.isEmpty() || !PhosphorEngine::desktopRenumberMappingIsValid(oldToNew)) {
-        return;
-    }
-    // Which screens actually have a key on the move. Collected BEFORE the
-    // rewrite, because afterwards there is no way to tell a shifted key from
-    // one that was always at that number.
-    //
-    // Only m_states and m_stripStash are walked, and that is the complete set
-    // ON PURPOSE: the dirty mark exists to force a re-save, and those two are
-    // the only maps serializeStripState writes (it reads the state map and the
-    // stash and nothing else). The other three maps the renumber rewrites are
-    // session-only — m_stripStashConsumed is a per-key latch, m_perScreenOverrides
-    // is re-applied from config/rules on re-entry, and m_burstPendingApplies is
-    // an in-flight marker — so a screen whose only renumbered key lives in one
-    // of them owes no persist. Add a map here if and only if it joins the
-    // serialized blob.
-    QSet<QString> touchedScreens;
-    const auto note = [&oldToNew, &touchedScreens](const PhosphorEngine::PlacementStateKey& key) {
-        const auto mapped = oldToNew.constFind(key.desktop);
-        if (mapped != oldToNew.constEnd() && mapped.value() != key.desktop) {
-            touchedScreens.insert(key.screenId);
-        }
-    };
-    const auto& states = m_states.states();
-    for (auto it = states.cbegin(); it != states.cend(); ++it) {
-        note(it.key());
-    }
-    for (auto it = m_stripStash.cbegin(); it != m_stripStash.cend(); ++it) {
-        note(it.key());
-    }
-    // A drag-insert preview is transient by contract (every prune path cancels
-    // it rather than migrating); a renumber mid-drag is no different. It sits
-    // after the validity gate, so a refused mapping does not destroy a live
-    // preview.
-    if (m_dragInsertPreview) {
-        cancelDragInsertPreview();
-    }
-    m_states.renumberDesktops(oldToNew);
-    m_context.renumberDesktops(oldToNew);
-    PhosphorEngine::renumberDesktopKeyedHash(m_stripStash, oldToNew);
-    PhosphorEngine::renumberDesktopKeyedHash(m_stripStashConsumed, oldToNew);
-    PhosphorEngine::renumberDesktopKeyedHash(m_perScreenOverrides, oldToNew);
-    PhosphorEngine::renumberDesktopKeyedHash(m_burstPendingApplies, oldToNew);
-    // The persisted strip blob is keyed by "screen|desktop|activity", so the
-    // rewrite changed what a save would write — and placementChanged is the
-    // SOLE producer of DirtyScrollStrips. Without this a session that renumbers
-    // and then shuts down with nothing else dirtying the save persists the
-    // PRE-renumber desktop numbers, and the next session restores every stash
-    // into the wrong desktop context.
-    for (const QString& screenId : std::as_const(touchedScreens)) {
-        Q_EMIT placementChanged(screenId);
-    }
+    // Same renumbering hazard, one level indirect: these two are keyed by
+    // SCREEN and carry the context as their value, so a screen that stays
+    // scrolling keeps its entry when its desktop dies. The promotion in
+    // applyLayout and the burst drain in endArrivalBurst both gate on the
+    // stored key equalling the current one, which is exactly the compare a
+    // reused desktop index passes — the entry would then force a batch, or
+    // apply an arrival focus, for a context from before the deletion.
+    pruneContextKeyedScreenArms([removedDesktop](const PhosphorEngine::PlacementStateKey& key) {
+        return key.desktop == removedDesktop;
+    });
 }
 
 void ScrollEngine::pruneStatesForActivities(const QStringList& validActivities)
 {
-    // Hashed once: `stale` is called from four separate walks over maps that
-    // can each hold an entry per context, and a linear QStringList scan per key
-    // is what both sibling engines already avoid this way.
-    const QSet<QString> validSet(validActivities.cbegin(), validActivities.cend());
-    const auto stale = [&validSet](const QString& activity) {
-        return !activity.isEmpty() && !validSet.contains(activity);
+    // Empty is the activity service going away, not every activity removed (F423).
+    if (validActivities.isEmpty()) {
+        return;
+    }
+    const auto stale = [&validActivities](const QString& activity) {
+        return !activity.isEmpty() && !validActivities.contains(activity);
     };
     // Same preview unwind as pruneStatesForDesktop, on the activity axis.
     if (m_dragInsertPreview
@@ -826,32 +669,19 @@ void ScrollEngine::pruneStatesForActivities(const QStringList& validActivities)
         cancelDragInsertPreview();
     }
     QSet<QString> touchedScreens;
-    QStringList releasedWindows;
-    QSet<QString> releasedScreens;
     m_states.removeStatesIf(
         [&stale](const PhosphorEngine::PlacementStateKey& key, ScrollState*) {
             return stale(key.activity);
         },
-        [this, &touchedScreens, &releasedWindows, &releasedScreens](const PhosphorEngine::PlacementStateKey& key,
-                                                                    ScrollState* state) {
+        [this, &touchedScreens](const PhosphorEngine::PlacementStateKey& key, ScrollState* state) {
             touchedScreens.insert(key.screenId);
-            releasedScreens.insert(key.screenId);
-            // Full release for the same reason as the desktop prune above: a
-            // deleted activity's windows are alive, so their slots must reach
-            // the placement record and the daemon must hear windowsReleased.
-            // Screen-keyed bookkeeping stays for the surviving contexts.
-            releaseScreenState(state, releasedWindows, /*clearScreenBookkeeping=*/false);
+            dropWindowBookkeeping(key, state);
+            state->deleteLater();
         });
     m_states.removeWindowsIf([&stale](const QString&, const PhosphorEngine::PlacementStateKey& key) {
         return stale(key.activity);
     });
-    // The mid-burst deferred-apply markers are context-keyed, so a deleted
-    // activity leaves entries that survive only to be skipped by the next
-    // burst's drain, taking that screen's focus seed with them — every sibling
-    // axis (desktop reap, removed screen, renumber) already sweeps them.
-    for (auto it = m_burstPendingApplies.begin(); it != m_burstPendingApplies.end();) {
-        it = stale(it.key().activity) ? m_burstPendingApplies.erase(it) : std::next(it);
-    }
+    announceReleasedFullscreenHolds(); // a silently pruned hold still clears the daemon's float bit
     sweepStatelessScreenBookkeeping(touchedScreens);
     sweepStripStash([&stale](const PhosphorEngine::PlacementStateKey& key) {
         return stale(key.activity);
@@ -870,21 +700,19 @@ void ScrollEngine::pruneStatesForActivities(const QStringList& validActivities)
     for (auto it = m_perScreenOverrides.begin(); it != m_perScreenOverrides.end();) {
         it = stale(it.key().activity) ? m_perScreenOverrides.erase(it) : std::next(it);
     }
-    // The tracker's own activity scalar outlives the prune: nothing else tells
-    // it the activity died, and it keeps naming it until the compositor's
-    // currentActivityChanged arrives. Until then currentKeyForScreen would hand
-    // out keys under a dead activity and PerScreenStates::forKey would lazily
-    // rebuild state there, undoing the prune one placement at a time. Same arm
-    // as the snap and tile engines.
-    const QString currentActivity = m_context.currentActivity();
-    if (stale(currentActivity)) {
-        m_context.pruneActivity(currentActivity);
-    }
-    // Emit and sweep LAST, for pruneStatesForDesktop's reason.
-    if (!releasedWindows.isEmpty()) {
-        Q_EMIT windowsReleased(releasedWindows, releasedScreens);
-        sweepReleasedWindowBookkeeping(releasedWindows);
-    }
+    // No m_context call here, unlike the desktop prune's pruneDesktop, and the
+    // tracker has no activity analog on purpose: desktops are a PER-OUTPUT
+    // dimension it keeps a map of, so a removed one leaves per-screen entries
+    // to reap, while the activity dimension is a single current value
+    // (ScreenContextTracker's "the activity dimension is always the current
+    // activity"). setCurrentActivity replaces it wholesale, so there is no
+    // per-screen activity state for a prune to unwind.
+    //
+    // Context-valued arms, on the same terms as the desktop prune's sweep — see
+    // the rationale there.
+    pruneContextKeyedScreenArms([&stale](const PhosphorEngine::PlacementStateKey& key) {
+        return stale(key.activity);
+    });
 }
 
 void ScrollEngine::pruneStatesForRemovedScreen(const QString& physicalScreenId)
@@ -1030,12 +858,19 @@ void ScrollEngine::pruneStatesForRemovedScreen(const QString& physicalScreenId)
         m_activeScreen.clear();
     }
     if (!releasedWindows.isEmpty()) {
-        // Emit first, sweep second: the handler reads the float markers and the
-        // last-applied rects. releasedWindows is the same list
-        // releaseScreenState built from each state's managedWindows, so there is
-        // no second collection to keep in step with it.
+        announceReleasedFullscreenHolds();
         Q_EMIT windowsReleased(releasedWindows, releasedScreens);
-        sweepReleasedWindowBookkeeping(releasedWindows);
+    }
+    // Only NOW may the per-window side maps go: the handler above has consumed
+    // the float markers and the last-applied rects, and nothing else answers for
+    // a departed screen's windows (releasedWindows is releaseScreenState's own list).
+    for (const QString& windowId : std::as_const(releasedWindows)) {
+        m_lastAppliedRect.remove(windowId);
+        m_lastAppliedWindowedFs.remove(windowId);
+        m_lastAppliedMaximizedToEdges.remove(windowId);
+        m_parkedScrollEdge.remove(windowId);
+        m_floatRestore.remove(windowId);
+        m_scrollFloatedWindows.remove(windowId);
     }
 }
 

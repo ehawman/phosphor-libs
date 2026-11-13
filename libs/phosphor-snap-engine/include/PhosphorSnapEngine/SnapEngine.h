@@ -619,13 +619,25 @@ public:
 
     void setCurrentDesktop(int desktop) override;
     void setCurrentDesktopForScreen(const QString& screenId, int desktop) override;
-    /// Forwarded to the shared context tracker like its setter twin above.
-    /// Both siblings override it; without this one, a screen leaving
-    /// per-output desktops would keep a stale entry HERE only, so snap's
-    /// currentKeyForScreen kept resolving the old desktop while the other two
-    /// engines followed the global one — a per-engine divergence in the key
-    /// that owns every window's placement.
-    void clearCurrentDesktopForScreen(const QString& screenId) override;
+    /// A window on several desktops holds its own zone on each. The pass grants
+    /// and releases memberships, carries a moved window's state and re-states the
+    /// context entered (membership.cpp).
+    PhosphorEngine::MembershipReconcileResult
+    reconcileDesktopMemberships(const QString& screenId, const PhosphorEngine::DesktopSpanQuery& spanOf) override;
+    PhosphorEngine::MembershipReconcileResult
+    reconcileWindowMemberships(const QString& windowId, const PhosphorEngine::DesktopSpanQuery& spanOf) override;
+    /// Point the container's primary resolution at currentKeyForScreen.
+    void installContextResolver();
+    /// Float @p windowId in its primary store. A window present on several desktops that holds no screen in that
+    /// store (adopted into the desktop in view, never snapped there) has its screen and desktop residence recorded
+    /// with the float (setFloatingOnScreen), so the capture and the cross-desktop focus walk can place it; every
+    /// other float is the bare bit, as before.
+    void setFloatingWithResidence(const QString& windowId, const QString& screenId);
+    /// Re-seed a restored record's other desktops' zones into their stores under
+    /// @p activity, which every caller passes as the live one (currentActivity()),
+    /// never the record's: the restore's commit lands there.
+    void seedPersistedDesktopZones(const QString& windowId, const PhosphorEngine::EngineSlot& slot,
+                                   const QString& screenId, int restoreDesktop, const QString& activity);
     void setCurrentActivity(const QString& activity) override;
 
     // Reclaim per-(screen,desktop,activity) stores whose context no longer exists,
@@ -639,8 +651,6 @@ public:
     void renumberDesktopsAfterRemoval(int removedDesktop) override;
     void remapDesktops(const PhosphorEngine::DesktopRemap& remap) override;
     void pruneStatesForActivities(const QStringList& validActivities) override;
-    void reapDesktopState(int desktop) override;
-    void renumberDesktopState(const QHash<int, int>& oldToNew) override;
     void pruneStatesForRemovedScreen(const QString& physicalScreenId) override;
 
     // Float facade over the per-screen stores (the daemon's float resolver/writer/lister route here).

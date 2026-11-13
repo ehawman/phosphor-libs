@@ -37,24 +37,19 @@ find_package(Qt6 ${PHOSPHORWORKSPACES_QT_MIN} REQUIRED COMPONENTS Core DBus)
 
 set(CMAKE_AUTOMOC ON)
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Dependencies
-# ═══════════════════════════════════════════════════════════════════════════════
-#
-# Found via add_subdirectory in the in-tree build; the guarded find_package
-# arms are what make a standalone configure of this directory work.
+# Sibling Phosphor libraries this one links. Each lookup is GUARDED rather than
+# unconditional: in-tree the parent add_subdirectory()s the sibling before this
+# directory, so its ALIAS target already exists and the find_package is skipped.
+# A STANDALONE configure (the project() guard above says this directory supports
+# one) has no such target, and without these it failed at target_link_libraries
+# with "links to X::X but the target was not found".
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core DBus)
-
-# PhosphorEngine supplies IVirtualDesktopManager, which VirtualDesktopManager
-# implements and its public header includes. PUBLIC — the type is part of this
-# library's own API surface.
+# the shared placement policy every engine builds on
 if(NOT TARGET PhosphorEngine::PhosphorEngine)
     find_package(PhosphorEngine CONFIG REQUIRED)
 endif()
 
-# PhosphorIdentity supplies VirtualScreenId, used to resolve a virtual screen
-# id back to its parent output. PRIVATE — the include lives in the .cpp.
+# the window-identity types the placement API keys on
 if(NOT TARGET PhosphorIdentity::PhosphorIdentity)
     find_package(PhosphorIdentity CONFIG REQUIRED)
 endif()
@@ -131,11 +126,6 @@ elseif(TARGET KF6::Activities)
     message(STATUS "PhosphorWorkspaces: KF6Activities found, activity support enabled")
 else()
     message(STATUS "PhosphorWorkspaces: no activities library found, activity support disabled")
-endif()
-
-if(CMAKE_PROJECT_NAME STREQUAL "PhosphorWorkspaces" OR BUILD_TESTING)
-    enable_testing()
-    add_subdirectory(tests)
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════

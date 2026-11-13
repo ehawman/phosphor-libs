@@ -10,13 +10,12 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
-#include <QTimer>
 
 QT_BEGIN_NAMESPACE
 class QDBusArgument;
 class QDBusInterface;
 class QDBusMessage;
-class QDBusServiceWatcher;
+QT_END_NAMESPACE
 
 namespace PhosphorWorkspaces {
 
@@ -43,20 +42,8 @@ public:
     explicit VirtualDesktopManager(QObject* parent = nullptr);
     ~VirtualDesktopManager() override;
 
-    /// Bind to KWin's D-Bus VirtualDesktopManager and seed the desktop cache.
-    /// Returns true when the interface answered; false when KWin is absent.
-    ///
-    /// The return is ADVISORY and deliberately not [[nodiscard]]: a false is
-    /// never a permanent verdict, because a service watcher binds as soon as
-    /// KWin appears and start() picks it up from there. Callers that only want
-    /// the manager running (the daemon's startup path) correctly ignore it;
-    /// the value exists for a caller that wants to log or report whether the
-    /// compositor was there at that instant.
     bool init();
-    /// Subscribe to KWin's signals and refresh. Idempotent while running.
     void start();
-    /// Drop KWin's signal subscriptions and any pending refresh retry. A
-    /// stopped manager takes no further KWin events; start() re-subscribes.
     void stop();
 
     int currentDesktop() const override;
@@ -80,14 +67,17 @@ public:
     /// keep counting a gone screen) across monitor hot-plug. Driven by the
     /// daemon's screenRemoved handler.
     void removeScreenDesktop(const QString& screenId);
-
-    /// Re-key a screen's recorded per-output desktop when the SCREEN ID
-    /// changes without an unplug/replug pair. A same-model hotplug flips an
-    /// output's id between its bare and "/CONNECTOR"-qualified spellings and
-    /// ScreenManager reports that as screenIdentifierChanged, with no
-    /// screenRemoved/screenAdded; without this the row stays under the dead id
-    /// and every hasScreenDesktopReport / currentDesktopForScreen ask under the
-    /// live id falls back to the GLOBAL desktop.
+    /// True when a per-output report exists for @p screenId (or, for a virtual
+    /// screen id, for its parent output). currentDesktopForScreen falls back
+    /// to the global current when this is false, so callers that must not act
+    /// on the fallback (first-run adoption) gate on this instead.
+    bool hasScreenDesktopReport(const QString& screenId) const;
+    /// Carry a recorded per-output desktop across a screen-id rename. KWin can
+    /// flip an output's id between its bare and "/CONNECTOR"-qualified
+    /// spellings and ScreenManager reports that as screenIdentifierChanged,
+    /// with no screenRemoved/screenAdded; without this the row stays under the
+    /// dead id and every hasScreenDesktopReport / currentDesktopForScreen ask
+    /// under the live id falls back to the GLOBAL desktop.
     ///
     /// The carried row goes out as screenDesktopSeeded, never as
     /// screenDesktopChanged: the output did not switch desktops, it was renamed,
@@ -142,22 +132,20 @@ public:
     /// arrives as desktopRenamed. KWin's reply is not reported: an unknown id is
     /// ignored by KWin, and nothing here keeps a ledger of renames.
     void setDesktopName(const QString& desktopId, const QString& name);
-
-    /// Ordered KWin desktop UUID strings (global order, refreshed from the
-    /// `desktops` property). Empty until the first refresh or without KWin.
+    int desktopCount() const;
+    /// Number of rows in KWin's virtual-desktop grid (>= 1). With the count,
+    /// this gives the grid shape that cross-desktop directional navigation
+    /// walks. Defaults to 1 until the first KWin refresh.
+    int desktopRows() const;
+    QStringList desktopNames() const;
+    /// KWin's desktop UUIDs, in position order and index-aligned with
+    /// desktopNames(). The stable identity of a desktop: names are
+    /// user-editable and positions renumber, ids do neither.
     QStringList desktopIds() const;
     /// UUID at 1-based global index, or empty when out of range.
     QString desktopIdAt(int desktop) const;
     /// 1-based global index of the UUID, or 0 when unknown.
     int desktopIndexOf(const QString& desktopId) const;
-
-    int desktopCount() const;
-    /// Number of rows in KWin's virtual-desktop grid (>= 1). With the count,
-    /// this gives the grid shape that cross-desktop directional navigation
-    /// walks. Defaults to 1 until the first KWin refresh. Re-read only on
-    /// KWin's rowsChanged (and at bind time) — a grid reshape is the only
-    /// thing that moves it, and it is off the desktop-event hot path.
-    int desktopRows() const;
     /// KWin's names EXACTLY as KWin reports them, aligned 1:1 with
     /// desktopIds(). KWin gives every desktop it creates without a name a
     /// positional default label of its own ("Desktop N", in KWin's language),
@@ -166,16 +154,6 @@ public:
     /// there, filling the empty entries with this library's placeholder. Empty
     /// without KWin.
     QStringList rawDesktopNames() const;
-    /// Display form of rawDesktopNames(): unnamed desktops are filled with a
-    /// positional placeholder. The placeholder is NOT localized — this library
-    /// is LGPL and deliberately links no i18n. Callers rendering these to a
-    /// user should read rawDesktopNames() and substitute their own translated
-    /// fallback for the empty entries.
-    QStringList desktopNames() const;
-    /// KWin's desktop UUIDs, in position order and index-aligned with
-    /// desktopNames(). The stable identity of a desktop: names are
-    /// user-editable and positions renumber, ids do neither.
-    QStringList desktopIds() const;
     /// True once KWin's VirtualDesktopManager interface answered on the
     /// session bus. False on a non-KWin compositor or before init(), where
     /// every getter degrades to a single synthetic desktop — a UI should
@@ -342,9 +320,6 @@ private Q_SLOTS:
     void onKWinDesktopDataChanged(const QDBusMessage& message);
 
 private:
-    /// Bind (or re-bind after a KWin restart) the D-Bus proxy and re-read the
-    /// grid rows. Binding ONLY: it neither subscribes nor refreshes the list,
-    /// so it is safe on a stopped manager. init() seeds, start() subscribes.
     void initKWinDBus();
     /// Install the session-bus signal subscriptions. Idempotent via
     /// m_kwinSubscribed, so a stop()/start() cycle re-subscribes without
@@ -373,30 +348,21 @@ private:
     void commitLiveList();
 
     QDBusInterface* m_kwinVDInterface = nullptr;
-    /// Watches for org.kde.KWin appearing so a daemon that started before the
-    /// compositor (or outlived a KWin restart) binds instead of latching off.
-    QDBusServiceWatcher* m_kwinWatcher = nullptr;
     bool m_running = false;
     /// True while the session-bus subscriptions are installed; guards
     /// subscribeToKWin against doubling them.
     bool m_kwinSubscribed = false;
     bool m_useKWinDBus = false;
     int m_currentDesktop = 1;
-    /// The current desktop's KWin UUID — the identity m_currentDesktop is an
-    /// index into. Kept so a settled list can re-resolve the index after a
-    /// renumber without a blocking property read.
-    QString m_currentDesktopId;
-    /// Per-screen current virtual desktop (screenId → 1-based), fed by the
-    /// effect's per-output report. Empty until the first report arrives, and
-    /// currentDesktopForScreen() falls back to the global m_currentDesktop for
-    /// screens with no entry (which is every screen in single-desktop mode).
+    /// Per-screen current virtual desktop (screenId → 1-based), populated only
+    /// in per-output mode via updateScreenDesktop. Empty otherwise, so every
+    /// currentDesktopForScreen() falls back to the global m_currentDesktop.
     QHash<QString, int> m_screenDesktops;
     /// Old spelling → new id of a renamed output, until the effect reports
     /// under the new id (renameScreen).
     QHash<QString, QString> m_renamedScreenIds;
     int m_desktopCount = 1;
     int m_desktopRows = 1;
-    /// KWin's names, raw and aligned with m_desktopIds; entries may be empty.
     QStringList m_desktopNames;
     QStringList m_desktopIds;
     uint m_refreshGeneration = 0;

@@ -1,20 +1,6 @@
 // SPDX-FileCopyrightText: 2026 fuddlesworth
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// FILE-SIZE EXCEPTION (sanctioned): this file is around 2300 lines, past the
-// 1150 hard ceiling.
-//
-// The case for it: the split-by-concern work the rule asks for has already
-// been done. Twelve siblings carry the rest of the suite (enumerated below),
-// each owning a coherent concern, and what remains here is the core smoke
-// path — tracking, ordering, float state, capture, context teardown, handoff.
-// Splitting that residue again would divide one narrative across two files
-// without giving either a concern of its own, and a reader following an
-// engine regression would then have to know which half to open.
-//
-// Reviewed at the same time as the file's other exception-worthy neighbours;
-// a new concern takes a sibling rather than growing this.
-
 // Headless ScrollEngine smoke test: tracking, ordering, float state, capture,
 // context teardown, and handoff semantics.
 //
@@ -24,7 +10,7 @@
 // retile) wire the geometry-provider seam instead, and the strip geometry they
 // assert on is the engine's own, not the strip model's.
 //
-// Twelve siblings carry the rest of the suite:
+// Siblings carry the rest of the suite, each owning a concern of its own:
 // test_scrollengine_persistence.cpp owns the stash focus/anchor carry
 // and the serialize/restore blob, test_scrollengine_zonenumbers.cpp owns the
 // zone-number walk and the verbs that address it, test_scrollengine_perscreen
@@ -37,12 +23,17 @@
 // test_scrollengine_behaviour.cpp owns the per-screen BEHAVIOUR overrides,
 // test_scrollengine_snapshot.cpp owns stripSnapshot and its index contract,
 // test_scrollengine_template.cpp owns the strip-template seed and its
-// blueprint progress, test_scrollengine_closehold.cpp owns the close-settle
-// reflow hold, test_scrollengine_desktopreap.cpp owns the dynamic-workspaces
-// desktop axis (identity reap and renumber), and
-// test_scrollengine_maximize.cpp owns the maximize-column claim (the flag
-// riding tiles the user cannot see, two columns maximized at once, the named
-// verb's second press, and survival across a mode round trip).
+// blueprint progress, and test_scrollengine_maximize.cpp owns the
+// maximize-column claim (the flag riding tiles the user cannot see, two
+// columns maximized at once, the named verb's second press, and survival
+// across a mode round trip), test_scrollengine_stripcontext.cpp owns
+// strip IDENTITY across the seam (the announced epoch, its lifecycle drops,
+// and the context-switch force-emit that rides the same transitions),
+// test_scrollengine_focusreport.cpp owns the compositor focus-report
+// contract, test_scrollengine_grouping.cpp owns same-application and
+// named tab grouping, and test_scrollengine_tabfocus.cpp owns the tile-focus
+// family (cycleTab, focusTab, and the float refusal and view hand-back they
+// share with the stack-end verbs).
 
 #include <PhosphorEngine/ICrossSurfaceResolver.h>
 #include <PhosphorScrollEngine/ScrollEngine.h>
@@ -84,7 +75,7 @@ private Q_SLOTS:
     void backgroundCloseResolvesGapsForTheWindowsOwnContext();
     void contextKeysSeparateDesktops();
     void floatRestoresDisplayIntent();
-    void pruneStatesForDesktopDropsWindowBookkeeping();
+    void pruneDropsWindowBookkeeping();
     void pruneRemovedScreenAndActivitiesSweep();
     void stackedTileFloatRoundTripRestoresSlot();
     void scheduledRetileRunsUnderEventLoop();
@@ -540,9 +531,9 @@ void TestScrollEngineSmoke::floatRestoresDisplayIntent()
     QCOMPARE(columnDisplayOf(QStringLiteral("app|b")), ColumnDisplay::Tabbed);
 }
 
-void TestScrollEngineSmoke::pruneStatesForDesktopDropsWindowBookkeeping()
+void TestScrollEngineSmoke::pruneDropsWindowBookkeeping()
 {
-    // Side-map regression: pruning a desktop's state must
+    // dropWindowBookkeeping regression: pruning a desktop's state must
     // sweep the per-window side maps — the float marker is the observable
     // one headless (m_lastAppliedRect never populates without a screen
     // manager).

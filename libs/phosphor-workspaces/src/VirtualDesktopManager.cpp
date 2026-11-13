@@ -5,9 +5,6 @@
 
 #include <PhosphorIdentity/VirtualScreenId.h>
 
-#include <algorithm>
-#include <utility>
-
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -28,20 +25,20 @@
 namespace PhosphorWorkspaces {
 
 namespace {
-const QString& kwinService()
+
+/// Placeholder label for a desktop KWin gave no name to.
+///
+/// Deliberately untranslated. `PhosphorI18n::tr()` — the project's only
+/// sanctioned translation entry point for C++ — lives in `plasmazones/src/phosphor_i18n.h`,
+/// inside the GPL-3.0 application tree. This library is LGPL-2.1 precisely so
+/// third-party tools can link it without inheriting GPL, so reaching into that
+/// header would defeat the licence split the project maintains on purpose.
+/// The shell tier that renders these labels has no translation wiring either,
+/// so the string localises when that story lands, together with the rest of
+/// the shell's text. Same reasoning as the bar's widget display names.
+QString fallbackDesktopName(int oneBasedPosition)
 {
-    static const QString service = QStringLiteral("org.kde.KWin");
-    return service;
-}
-const QString& kwinPath()
-{
-    static const QString path = QStringLiteral("/VirtualDesktopManager");
-    return path;
-}
-const QString& kwinInterface()
-{
-    static const QString iface = QStringLiteral("org.kde.KWin.VirtualDesktopManager");
-    return iface;
+    return QStringLiteral("Desktop %1").arg(oneBasedPosition);
 }
 
 QString kwinService()
@@ -98,9 +95,6 @@ bool parseDesktopData(const QDBusMessage& message, QString& desktopId, int& posi
 VirtualDesktopManager::VirtualDesktopManager(QObject* parent)
     : QObject(parent)
 {
-    m_refreshRetryTimer.setSingleShot(true);
-    m_refreshRetryTimer.setInterval(RefreshRetryMs);
-    connect(&m_refreshRetryTimer, &QTimer::timeout, this, &VirtualDesktopManager::refreshFromKWin);
 }
 
 VirtualDesktopManager::~VirtualDesktopManager()
@@ -111,56 +105,17 @@ VirtualDesktopManager::~VirtualDesktopManager()
 bool VirtualDesktopManager::init()
 {
     initKWinDBus();
-    if (m_useKWinDBus) {
-        // Bind-time seed, blocking and bounded: init() runs before anything is
-        // driving an event loop, and every caller of desktopIds()/desktopCount()
-        // between here and start() would otherwise read an empty cache.
-        refreshFromKWin();
-    }
-
-    // KWin absent right now is not a permanent verdict: the daemon can start
-    // before the compositor, and KWin can restart under a running daemon.
-    // Watch for the name and bind on registration instead of latching off.
-    if (!m_kwinWatcher) {
-        m_kwinWatcher = new QDBusServiceWatcher(kwinService(), QDBusConnection::sessionBus(),
-                                                QDBusServiceWatcher::WatchForRegistration, this);
-        connect(m_kwinWatcher, &QDBusServiceWatcher::serviceRegistered, this, [this](const QString&) {
-            qCWarning(lcVirtualDesktops) << "KWin appeared on the bus; (re)binding the virtual-desktop interface";
-            // Bind only. A re-bind drops the old proxy's subscriptions, so a
-            // RUNNING manager re-subscribes and re-reads here; a STOPPED one
-            // must not, or stop()'s contract ("takes no further KWin events")
-            // would quietly lapse on the next KWin restart and every event
-            // would then take the blocking refresh path.
-            initKWinDBus();
-            if (m_useKWinDBus && m_running) {
-                subscribeKWinSignals(true);
-                refreshFromKWin();
-            }
-        });
-    }
-
-    return m_useKWinDBus;
+    return true;
 }
 
 void VirtualDesktopManager::initKWinDBus()
 {
-    // Re-bind is idempotent: a KWin restart re-registers the name and the old
-    // proxy is stale, so drop it (with its subscriptions) before probing again.
+    // Re-entry guard: a second init() would otherwise construct a second
+    // QDBusInterface (leaking the first as a child for the object's
+    // lifetime) and double every session-bus subscription, so each KWin
+    // signal would be handled twice while stop() removed only one hook
+    // per pair.
     if (m_kwinVDInterface) {
-        subscribeKWinSignals(false);
-        // deleteLater, never delete: the proxy is a QObject parented to this,
-        // and this can be reached from a slot the proxy itself is delivering.
-        m_kwinVDInterface->deleteLater();
-        m_kwinVDInterface = nullptr;
-        m_useKWinDBus = false;
-    }
-
-    m_kwinVDInterface =
-        new QDBusInterface(kwinService(), kwinPath(), kwinInterface(), QDBusConnection::sessionBus(), this);
-
-    if (!m_kwinVDInterface->isValid()) {
-        m_kwinVDInterface->deleteLater();
-        m_kwinVDInterface = nullptr;
         return;
     }
     // Owned here until KWin answered, so a failed probe is freed without a
@@ -191,12 +146,15 @@ void VirtualDesktopManager::initKWinDBus()
     subscribeToKWin();
 }
 
-void VirtualDesktopManager::subscribeKWinSignals(bool subscribe)
+void VirtualDesktopManager::subscribeToKWin()
 {
-    if (subscribe == m_subscribed) {
+    // Guarded so a stop()/start() cycle re-subscribes exactly once; a
+    // doubled subscription would handle every KWin signal twice while
+    // stop() removed only one hook per pair.
+    if (m_kwinSubscribed || !m_kwinVDInterface) {
         return;
     }
-    m_subscribed = subscribe;
+    m_kwinSubscribed = true;
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     bus.connect(kwinService(), kwinVdmPath(), kwinVdmInterface(), QStringLiteral("currentChanged"), this,
@@ -405,9 +363,11 @@ bool VirtualDesktopManager::commitDesktopList(QList<DesktopEntry> desktops, cons
     if (idsChanged) {
         Q_EMIT desktopListChanged(m_desktopIds);
     }
-    const int idx = m_desktopIds.indexOf(m_currentDesktopId);
-    if (idx < 0) {
-        return; // the current desktop vanished; countChanged clamps the index
+    // Change-gated: a refresh runs on create, remove, and every rename, and
+    // most of those leave this data untouched. An unconditional emit would
+    // reset a pager's model on unrelated events.
+    if (listChanged) {
+        Q_EMIT desktopsChanged();
     }
     for (const auto& [desktopId, name] : std::as_const(renamed)) {
         Q_EMIT desktopRenamed(desktopId, name);
@@ -504,8 +464,8 @@ void VirtualDesktopManager::refreshFromKWin()
     auto* watcher = new QDBusPendingCallWatcher(pendingCall, this);
 
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, thisGeneration](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
         if (thisGeneration != m_refreshGeneration) {
-            w->deleteLater();
             return;
         }
         m_refreshInFlight = false;
@@ -592,12 +552,13 @@ void VirtualDesktopManager::onKWinCurrentChanged(const QString& desktopId)
         refreshFromKWin();
         return;
     }
+    const int newDesktop = idx + 1;
 
-    if (m_currentDesktop == idx + 1) {
+    if (m_currentDesktop == newDesktop) {
         return;
     }
 
-    m_currentDesktop = idx + 1;
+    m_currentDesktop = newDesktop;
     Q_EMIT currentDesktopChanged(m_currentDesktop);
 }
 
@@ -705,7 +666,11 @@ void VirtualDesktopManager::start()
     m_running = true;
 
     if (m_useKWinDBus) {
-        subscribeKWinSignals(true);
+        // Re-install the session-bus subscriptions dropped by a prior
+        // stop(). subscribeToKWin is guarded, so on first start (where
+        // init() already subscribed) this is a no-op rather than a
+        // doubling.
+        subscribeToKWin();
         refreshFromKWin();
     }
 }
@@ -778,17 +743,6 @@ int VirtualDesktopManager::currentDesktopForScreen(const QString& screenId) cons
     return currentDesktop();
 }
 
-bool VirtualDesktopManager::hasScreenDesktopReport(const QString& screenId) const
-{
-    if (m_screenDesktops.contains(screenId)) {
-        return true;
-    }
-    if (PhosphorIdentity::VirtualScreenId::isVirtual(screenId)) {
-        return m_screenDesktops.contains(PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId));
-    }
-    return false;
-}
-
 bool VirtualDesktopManager::perScreenModeActive() const
 {
     if (m_screenDesktops.size() < 2) {
@@ -841,6 +795,17 @@ void VirtualDesktopManager::removeScreenDesktop(const QString& screenId)
     m_renamedScreenIds.removeIf([&screenId](QHash<QString, QString>::iterator alias) {
         return alias.value() == screenId;
     });
+}
+
+bool VirtualDesktopManager::hasScreenDesktopReport(const QString& screenId) const
+{
+    if (m_screenDesktops.contains(screenId)) {
+        return true;
+    }
+    if (PhosphorIdentity::VirtualScreenId::isVirtual(screenId)) {
+        return m_screenDesktops.contains(PhosphorIdentity::VirtualScreenId::extractPhysicalId(screenId));
+    }
+    return false;
 }
 
 void VirtualDesktopManager::renameScreen(const QString& oldId, const QString& newId)
@@ -980,61 +945,13 @@ void VirtualDesktopManager::commitLiveList()
 
 void VirtualDesktopManager::setCurrentDesktop(int desktop)
 {
-    if (!m_useKWinDBus || !m_kwinVDInterface) {
-        return;
-    }
-    // Bound against the ID LIST, not the cached count: the count can be a
-    // KWin countChanged ahead of the settled list, and an index past the list
-    // would silently do nothing here anyway.
-    if (desktop < 1 || desktop > m_desktopIds.size()) {
+    if (desktop < 1 || desktop > m_desktopCount) {
         return;
     }
     setCurrentDesktopById(desktopIdAt(desktop));
 }
 
-void VirtualDesktopManager::createDesktop(uint position, const QString& name)
-{
-    if (!m_useKWinDBus || !m_kwinVDInterface) {
-        return;
-    }
-    m_kwinVDInterface->asyncCall(QStringLiteral("createDesktop"), position, name);
-}
-
-void VirtualDesktopManager::removeDesktop(const QString& desktopId)
-{
-    if (!m_useKWinDBus || !m_kwinVDInterface || desktopId.isEmpty()) {
-        return;
-    }
-    m_kwinVDInterface->asyncCall(QStringLiteral("removeDesktop"), desktopId);
-}
-
-void VirtualDesktopManager::setDesktopName(const QString& desktopId, const QString& name)
-{
-    if (!m_useKWinDBus || !m_kwinVDInterface || desktopId.isEmpty()) {
-        return;
-    }
-    m_kwinVDInterface->asyncCall(QStringLiteral("setDesktopName"), desktopId, name);
-}
-
-QStringList VirtualDesktopManager::desktopIds() const
-{
-    return m_desktopIds;
-}
-
-QString VirtualDesktopManager::desktopIdAt(int desktop) const
-{
-    if (desktop < 1 || desktop > m_desktopIds.size()) {
-        return QString();
-    }
-    return m_desktopIds.at(desktop - 1);
-}
-
-int VirtualDesktopManager::desktopIndexOf(const QString& desktopId) const
-{
-    return m_desktopIds.indexOf(desktopId) + 1;
-}
-
-void VirtualDesktopManager::onNumberOfDesktopsChanged(int count)
+void VirtualDesktopManager::setCurrentDesktopById(const QString& desktopId)
 {
     if (desktopId.isEmpty() || !m_useKWinDBus || !m_kwinVDInterface) {
         return;
@@ -1116,15 +1033,13 @@ void VirtualDesktopManager::onNumberOfDesktopsChanged(uint count)
         return;
     }
 
-    // setDesktopCount does the clamping and the announcement, in that order.
-    // The NARROWED value, not the wire argument: `uint` is a boundary type
-    // here and everything below this line is int.
-    setDesktopCount(newCount);
+    m_desktopCount = newCount;
 
-    if (m_useKWinDBus) {
-        // Blocking on this path, so the list (and any desktopRemovedAt) has
-        // already been applied against the count written above.
-        refreshFromKWin();
+    // Clamp against the live member, not the signal arg, so this handler
+    // stays self-consistent with desktopCount() at every point.
+    if (m_currentDesktop > m_desktopCount) {
+        m_currentDesktop = m_desktopCount;
+        Q_EMIT currentDesktopChanged(m_currentDesktop);
     }
 
     clampScreenDesktopsToCount();
@@ -1147,26 +1062,16 @@ int VirtualDesktopManager::desktopRows() const
     return m_useKWinDBus ? qMax(1, m_desktopRows) : 1;
 }
 
-QStringList VirtualDesktopManager::rawDesktopNames() const
-{
-    return m_useKWinDBus ? m_desktopNames : QStringList();
-}
-
 QStringList VirtualDesktopManager::desktopNames() const
 {
-    const int count = desktopCount();
-    QStringList names = rawDesktopNames();
-    // Fill every unnamed slot, and pad to the count, with a positional
-    // placeholder. Not localized on purpose — see the header: this library
-    // links no i18n, so a user-facing caller reads rawDesktopNames() and
-    // supplies its own translated fallback for the empty entries.
-    for (int i = 0; i < names.size(); ++i) {
-        if (names.at(i).isEmpty()) {
-            names[i] = QStringLiteral("Desktop %1").arg(i + 1);
-        }
+    if (m_useKWinDBus && !m_desktopNames.isEmpty()) {
+        return m_desktopNames;
     }
-    while (names.size() < count) {
-        names.append(QStringLiteral("Desktop %1").arg(names.size() + 1));
+
+    QStringList names;
+    int count = desktopCount();
+    for (int i = 1; i <= count; ++i) {
+        names.append(fallbackDesktopName(i));
     }
     return names;
 }

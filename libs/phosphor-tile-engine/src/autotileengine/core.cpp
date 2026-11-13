@@ -300,25 +300,15 @@ void AutotileEngine::connectSignals()
                             && PhosphorIdentity::VirtualScreenId::extractPhysicalId(sid) == physicalScreenId
                             && !newVsSet.contains(sid);
                     });
-                    for (const QString& windowId : std::as_const(releasedWindows)) {
-                        m_states.removeWindow(windowId);
-                    }
-                    // Drop the orphaned VS ids from the active set BEFORE the
-                    // emit, for the same reason the removed-screen prune does:
-                    // the daemon's windowsReleased handler tells a context
-                    // prune from a genuine release by asking isActiveOnScreen,
-                    // and this handler can run before the daemon's own
-                    // updateEngineScreens re-derives the set. A stale claim
-                    // would make every window on a vanished sub-screen skip its
-                    // float clear and snap restore. Same predicate as the
-                    // m_context sweep below: ids the new topology no longer has.
-                    for (auto it = m_autotileScreens.begin(); it != m_autotileScreens.end();) {
-                        const QString& sid = *it;
-                        const bool gone = PhosphorIdentity::VirtualScreenId::isVirtual(sid)
-                            && PhosphorIdentity::VirtualScreenId::extractPhysicalId(sid) == physicalScreenId
-                            && !newVsSet.contains(sid);
-                        it = gone ? m_autotileScreens.erase(it) : std::next(it);
-                    }
+                    // The memberships on the orphaned outputs, not every
+                    // membership: a released window may hold a place on
+                    // another screen this teardown did not touch.
+                    m_states.removeWindowsIf([&orphanedVsIds](const QString&, const TilingStateKey& key) {
+                        return orphanedVsIds.contains(key.screenId);
+                    });
+                    m_dirtyBackgroundContexts.removeIf([&orphanedVsIds](const TilingStateKey& key) {
+                        return orphanedVsIds.contains(key.screenId);
+                    });
                     if (!releasedWindows.isEmpty()) {
                         Q_EMIT windowsReleased(releasedWindows, orphanedVsIds);
                     }
