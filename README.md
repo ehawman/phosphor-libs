@@ -9,11 +9,7 @@ desktop shells and the foundations that window placement uses. The placement eng
 [phosphor-engine-libs](https://github.com/phosphor-works/phosphor-engine-libs), which builds on this repository.
 These engines are zones, tiles, workspaces, the snap, tile and scroll engines, and the engine runtime.
 
-| Area | Libraries |
-| --- | --- |
-| Placement foundations | `phosphor-layout-api`, `phosphor-geometry`, `phosphor-screens`, `phosphor-rules`, `phosphor-identity` |
-| Rendering and surfaces | `phosphor-rendering`, `phosphor-shaders`, `phosphor-animation`, `phosphor-surface`, `phosphor-surface-quick`, `phosphor-pointer`, `phosphor-layer`, `phosphor-overlay`, `phosphor-surfaces`, `phosphor-shell-patterns`, `phosphor-wayland` |
-| Infrastructure | `phosphor-paths`, `phosphor-config`, `phosphor-control`, `phosphor-registry`, `phosphor-fsloader`, `phosphor-ipc`, `phosphor-mcp`, `phosphor-mcp-ipc`, `phosphor-channel`, `phosphor-dbus`, `phosphor-protocol`, `phosphor-scripting`, `phosphor-shortcuts`, `phosphor-service-idle`, `phosphor-audio`, `phosphor-compositor` |
+## Libraries
 
 Each library is in `libs/<name>/`, with its own `CMakeLists.txt`, headers, sources and tests.
 
@@ -42,6 +38,7 @@ Each library is in `libs/<name>/`, with its own `CMakeLists.txt`, headers, sourc
 | [`phosphor-fsloader`](libs/phosphor-fsloader/README.md) | Infrastructure | Is the generic base for registries that load their entries from directories of files. |
 | [`phosphor-ipc`](libs/phosphor-ipc/README.md) | Infrastructure | Is a typed JSON channel over a Unix socket for Phosphor applications. |
 | [`phosphor-mcp`](libs/phosphor-mcp/README.md) | Infrastructure | Is a Model Context Protocol server over stdio. |
+| [`phosphor-mcp-ipc`](libs/phosphor-mcp-ipc/README.md) | Infrastructure | Offers the calls of an application's phosphor-ipc socket that a manifest lists as MCP tools. |
 | [`phosphor-channel`](libs/phosphor-channel/README.md) | Infrastructure | Sends ordered frames of opaque bytes from one process to another, with backpressure. |
 | [`phosphor-dbus`](libs/phosphor-dbus/README.md) | Infrastructure | Gives generic D-Bus client utilities for Qt applications. |
 | [`phosphor-protocol`](libs/phosphor-protocol/README.md) | Infrastructure | Is the Phosphor D-Bus contract. |
