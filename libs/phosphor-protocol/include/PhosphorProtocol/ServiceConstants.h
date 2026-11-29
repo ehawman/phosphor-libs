@@ -894,6 +894,14 @@ inline constexpr QLatin1String Id("id");
 //       here. Snap.resolveWindowRestore loses windowKind, minWidth and
 //       minHeight, (ssbiiii) -> (ssbi); WindowTracking.windowClosed loses
 //       windowKind, (sis) -> (ss).
+//
+//       Scrolling gains the read-only property stripEpochs (a{sv}), each
+//       scrolling screen's id mapped to the strip epoch that
+//       stripContextChanged last announced for it, as a string. It is the
+//       bring-up seed of that signal. An effect that connects after a screen
+//       was announced reads the epoch here, so its first switch retires the
+//       strip state like every later switch. It folds in here because v11
+//       has not shipped.
 
 inline constexpr int ApiVersion = 11;
 inline constexpr int MinPeerApiVersion = 11;
