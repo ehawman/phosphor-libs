@@ -66,7 +66,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 ### Third-party pins and ABI
 
 - `cmake/PhosphorDependencies.cmake` is the only place the pins live: Luau, jsoncons, CPM.cmake and, for the tests,
-  phosphor-surface-packs. `nix/package.nix` repeats Luau and jsoncons. Offline builds use
+  phosphor-shader-packs. `nix/package.nix` repeats Luau and jsoncons. Offline builds use
   `-DPHOSPHOR_DEPS_ARCHIVES=<dir>`, filled by `cmake -DPHOSPHOR_DEPS_FETCH=<dir> -P cmake/PhosphorDependencies.cmake`.
 - After a bump, run `PHOSPHOR_LIBS_DIR=<this checkout> scripts/check-conventions.py` in PlasmaZones. Its dep-pins
   rule names every recipe there that misses the new pin.
@@ -103,7 +103,8 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 - The tests build only in this repository's own build (`PHOSPHOR_LIBS_TESTS`), never in an app or the workspace
   superbuild. Each library gates its `tests/` on that switch or on being configured on its own. A new library uses the
   same gate, not `BUILD_TESTING`.
-- With the tests on, the tree fetches the pinned phosphor-surface-packs unless `PHOSPHOR_SURFACE_PACKS_DIR` is set.
+- With the tests on, the tree fetches the pinned phosphor-shader-packs, whose `packs/surface/` the surface tests read as
+  `PHOSPHOR_SURFACE_PACKS_DIR`.
 
 ## Where things are
 

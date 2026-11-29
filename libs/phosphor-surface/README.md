@@ -31,7 +31,7 @@ The namespace is `PhosphorSurfaceShaders`.
 ## Use
 
 Call `setSurfacePackDataSubdir()` one time at startup, before QML loads. The library has no default. The app normally
-passes the `PHOSPHOR_SURFACE_PACKS_DATA_SUBDIR` that phosphor-surface-packs sets. If the subdir is empty, the lookups
+passes the `PHOSPHOR_SURFACE_PACKS_DATA_SUBDIR` that phosphor-shader-packs sets. If the subdir is empty, the lookups
 that use it do not search the XDG data directories.
 
 ```cpp

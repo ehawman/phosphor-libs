@@ -169,8 +169,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PhosphorDependencies.cmake")
 # The surface decoration packs, for phosphor-surface's tests that load them.
 # Test data only, so fetched only when this repository's tests are built.
 if(PHOSPHOR_LIBS_TESTS)
-    phosphor_fetch_dependency(phosphor-surface-packs)
-    include("${phosphor-surface-packs_SOURCE_DIR}/cmake/PhosphorSurfacePacks.cmake")
+    phosphor_fetch_dependency(phosphor-shader-packs)
+    include("${phosphor-shader-packs_SOURCE_DIR}/cmake/PhosphorShaderPacks.cmake")
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════

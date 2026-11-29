@@ -13,8 +13,8 @@ namespace PhosphorSurfaceShaders {
 /// QStandardPaths::GenericDataLocation directory (no leading or trailing
 /// slash), for the whole process. The library has no default of its own: the
 /// app names the directory its packs install to, normally the
-/// PHOSPHOR_SURFACE_PACKS_DATA_SUBDIR that phosphor-surface-packs'
-/// PhosphorSurfacePacks.cmake sets, passed in as a compile definition.
+/// PHOSPHOR_SURFACE_PACKS_DATA_SUBDIR that phosphor-shader-packs'
+/// PhosphorShaderPacks.cmake sets, passed in as a compile definition.
 ///
 /// Call it once at startup, before QML loads and before any surface pack is
 /// resolved. Two lookups read it: SurfaceShaderItem::surfaceIncludePaths(),

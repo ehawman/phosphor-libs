@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 // The library against the surface packs the apps ship, from the
-// phosphor-surface-packs commit cmake/PhosphorDependencies.cmake pins. Built
+// phosphor-shader-packs commit cmake/PhosphorDependencies.cmake pins. Built
 // only when that tree is present (PHOSPHOR_SURFACE_PACKS_DIR).
 
 #include <PhosphorSurface/SurfacePackLocation.h>
@@ -118,7 +118,7 @@ private Q_SLOTS:
 
     void installed_packs_resolve_through_the_data_subdir()
     {
-        // The packs installed the way phosphor_install_surface_packs() lays
+        // The packs installed the way phosphor_install_shader_packs() lays
         // them out, under a data dir, with the app naming the subdir it set at
         // install time. A pack with no shared/ beside it (a user pack) then
         // finds the builtin passes through that subdir.

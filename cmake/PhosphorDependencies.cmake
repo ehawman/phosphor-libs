@@ -77,19 +77,16 @@ set(PHOSPHOR_DEP_jsoncons_SHA256 "c829350a2eece662beb378143e2ab1c1cbb07d703687bf
 # Test data: read by the test suite and by nothing that is built or installed,
 # so fetched only when BUILD_TESTING is on, and not part of PHOSPHOR_DEPS. A
 # packaging build that skips the tests never needs these.
-set(PHOSPHOR_TEST_DEPS phosphor-surface-packs)
+set(PHOSPHOR_TEST_DEPS phosphor-shader-packs)
 
-# The surface decoration packs (LGPL-2.1-or-later with some GPL-3.0-or-later
-# shaders, phosphor-works/phosphor-shader-packs), which phosphor-surface's
+# The shader packs (LGPL-2.1-or-later with some GPL-3.0-or-later shaders,
+# phosphor-works/phosphor-shader-packs), whose surface packs phosphor-surface's
 # tests load to check the library against the packs the apps ship. A commit,
-# not a release, so VERSION is the commit hash. The repository was
-# phosphor-surface-packs before its rename. GitHub names the top folder of an
-# archive after the repository, so the rename changed the hash of this commit's
-# archive. The name of the dependency and of its FILE stay.
-set(PHOSPHOR_DEP_phosphor-surface-packs_VERSION "4bfafba9a71c93d938fe081c9054b8c072245c3b")
-set(PHOSPHOR_DEP_phosphor-surface-packs_URL "https://github.com/phosphor-works/phosphor-shader-packs/archive/4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz")
-set(PHOSPHOR_DEP_phosphor-surface-packs_FILE "phosphor-surface-packs-4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz")
-set(PHOSPHOR_DEP_phosphor-surface-packs_SHA256 "8a42208e730359c5401de467aa8bc3f63f3dfd8133d9d73c476549a264436d78")
+# not a release, so VERSION is the commit hash.
+set(PHOSPHOR_DEP_phosphor-shader-packs_VERSION "45011e148981bfdb9ba6990786bbad9009c4bcc1")
+set(PHOSPHOR_DEP_phosphor-shader-packs_URL "https://github.com/phosphor-works/phosphor-shader-packs/archive/45011e148981bfdb9ba6990786bbad9009c4bcc1.tar.gz")
+set(PHOSPHOR_DEP_phosphor-shader-packs_FILE "phosphor-shader-packs-45011e148981bfdb9ba6990786bbad9009c4bcc1.tar.gz")
+set(PHOSPHOR_DEP_phosphor-shader-packs_SHA256 "2f26ca8acb25fb64600909f95edccbbcf3c149c172a1ce35d37a850bf8c528a2")
 
 # CPM.cmake itself. An app that adds this tree loads its own pinned CPM first,
 # and that copy is used.

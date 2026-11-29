@@ -62,7 +62,8 @@ The build needs these tools and libraries:
 
 The first configure downloads the pinned Luau and jsoncons archives (`cmake/PhosphorDependencies.cmake`) into
 `.cache/cpm`. If the tests are on, it also downloads the pinned
-[phosphor-shader-packs](https://github.com/phosphor-works/phosphor-shader-packs) commit that the surface tests load.
+[phosphor-shader-packs](https://github.com/phosphor-works/phosphor-shader-packs) commit whose surface packs the
+surface tests load.
 
 To configure into `build/`, build and run the tests, enter:
 
