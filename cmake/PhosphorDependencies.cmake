@@ -80,13 +80,16 @@ set(PHOSPHOR_DEP_jsoncons_SHA256 "c829350a2eece662beb378143e2ab1c1cbb07d703687bf
 set(PHOSPHOR_TEST_DEPS phosphor-surface-packs)
 
 # The surface decoration packs (LGPL-2.1-or-later with some GPL-3.0-or-later
-# shaders, phosphor-works/phosphor-surface-packs), which phosphor-surface's
+# shaders, phosphor-works/phosphor-shader-packs), which phosphor-surface's
 # tests load to check the library against the packs the apps ship. A commit,
-# not a release, so VERSION is the commit hash.
+# not a release, so VERSION is the commit hash. The repository was
+# phosphor-surface-packs before its rename. GitHub names the top folder of an
+# archive after the repository, so the rename changed the hash of this commit's
+# archive. The name of the dependency and of its FILE stay.
 set(PHOSPHOR_DEP_phosphor-surface-packs_VERSION "4bfafba9a71c93d938fe081c9054b8c072245c3b")
-set(PHOSPHOR_DEP_phosphor-surface-packs_URL "https://github.com/phosphor-works/phosphor-surface-packs/archive/4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz")
+set(PHOSPHOR_DEP_phosphor-surface-packs_URL "https://github.com/phosphor-works/phosphor-shader-packs/archive/4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz")
 set(PHOSPHOR_DEP_phosphor-surface-packs_FILE "phosphor-surface-packs-4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz")
-set(PHOSPHOR_DEP_phosphor-surface-packs_SHA256 "1dd144a23c6828a67fb42d61b51eacb78be9c84eab4aa328b8a9589b0db4c9f3")
+set(PHOSPHOR_DEP_phosphor-surface-packs_SHA256 "8a42208e730359c5401de467aa8bc3f63f3dfd8133d9d73c476549a264436d78")
 
 # CPM.cmake itself. An app that adds this tree loads its own pinned CPM first,
 # and that copy is used.

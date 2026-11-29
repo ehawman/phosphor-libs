@@ -55,9 +55,9 @@ let
       {
         name = "phosphor-surface-packs-4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz";
         path = fetchurl {
-          url = "https://github.com/phosphor-works/phosphor-surface-packs/archive/4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz";
-          # sha256 1dd144a23c6828a67fb42d61b51eacb78be9c84eab4aa328b8a9589b0db4c9f3
-          hash = "sha256-HdFEojxoKKZ/tC1htR6st4vpyE6rSqMouKlYmw20yfM=";
+          url = "https://github.com/phosphor-works/phosphor-shader-packs/archive/4bfafba9a71c93d938fe081c9054b8c072245c3b.tar.gz";
+          # sha256 8a42208e730359c5401de467aa8bc3f63f3dfd8133d9d73c476549a264436d78
+          hash = "sha256-ikIgjnMDWcVAHeRnqovD9j89/YEz2dc8R2VJomRDbXg=";
         };
       }
     ]
