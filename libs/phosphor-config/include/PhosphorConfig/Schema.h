@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace PhosphorConfig {
 
@@ -43,6 +44,50 @@ struct PHOSPHORCONFIG_EXPORT ChoiceDef
     /// their label tables off it.
     QString token;
 };
+
+/// The range of a numeric key: the smallest and the largest value that it
+/// accepts. Both are the type of the key (an int or a double).
+struct PHOSPHORCONFIG_EXPORT KeyRange
+{
+    QVariant minimum;
+    QVariant maximum;
+};
+
+/// A validator that also tells its range, so that a caller (a settings UI, a
+/// generated reference) can read the range as data. Give it as
+/// @c KeyDef::validator, and @c KeyDef::range() reads it back. It coerces a
+/// value with the function that it gets, so each key keeps its own rule for a
+/// value that is not a number. @c clampDouble, @c clampInt and
+/// @c clampIntOrDefault below make the usual ones.
+class PHOSPHORCONFIG_EXPORT RangeValidator
+{
+public:
+    using Coerce = std::function<QVariant(const QVariant& value)>;
+
+    RangeValidator(KeyRange range, Coerce coerce);
+
+    QVariant operator()(const QVariant& value) const;
+
+    const KeyRange& range() const;
+
+private:
+    KeyRange m_range;
+    Coerce m_coerce;
+};
+
+/// A double in [@p minimum, @p maximum]. NaN becomes @p minimum. A value that
+/// is not a number reads as 0 (QVariant::toDouble) and is then clamped.
+PHOSPHORCONFIG_EXPORT RangeValidator clampDouble(double minimum, double maximum);
+
+/// An int in [@p minimum, @p maximum]. A value that is not a number reads as 0
+/// (QVariant::toInt) and is then clamped. Use it when the minimum is a floor
+/// that nobody chooses, so that 0 clamps to the mildest setting.
+PHOSPHORCONFIG_EXPORT RangeValidator clampInt(int minimum, int maximum);
+
+/// An int in [@p minimum, @p maximum], rounded. A value that is not a number
+/// becomes @p fallback. Use it when the minimum is itself the strictest
+/// setting, so that a damaged value does not select it.
+PHOSPHORCONFIG_EXPORT RangeValidator clampIntOrDefault(int minimum, int maximum, int fallback);
 
 /// Declaration for a single configuration key.
 ///
@@ -103,6 +148,10 @@ struct PHOSPHORCONFIG_EXPORT KeyDef
     /// @c description documents above — aggregate initializers across consumers
     /// omit this field.
     QVector<ChoiceDef> choices = {};
+
+    /// The range of the key when its @c validator is a @c RangeValidator,
+    /// else nothing.
+    std::optional<KeyRange> range() const;
 };
 
 /// One step in a schema version migration chain. Transforms the root JSON
@@ -166,6 +215,10 @@ struct PHOSPHORCONFIG_EXPORT Schema
     /// The legal values of a declared key. Empty both for an undeclared key and
     /// for one that takes an open value, since neither can be enumerated.
     QVector<ChoiceDef> choicesFor(const QString& group, const QString& key) const;
+
+    /// The range of a declared key (see @c KeyDef::range). Nothing for an
+    /// undeclared key and for a key without a @c RangeValidator.
+    std::optional<KeyRange> rangeFor(const QString& group, const QString& key) const;
 };
 
 } // namespace PhosphorConfig

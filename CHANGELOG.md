@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-config: `RangeValidator`, a validator that tells its range. `KeyDef::range()` and `Schema::rangeFor()`
+  read the range of a key back as data. `clampDouble`, `clampInt` and `clampIntOrDefault` make the usual range
+  validators. ([workspace#58](https://github.com/phosphor-works/workspace/issues/58))
 - phosphor-ipc: `PhosphorIpcCli::runCommand()` and `isCommand()` run one generic subcommand in a program that has
   its own command line and `QCoreApplication`, such as `afterglow ctl`.
 - phosphor-ipc: `PhosphorIpcCli`, the command-line client of a socket (`call`, `list`, `schema`, `subscribe`) as a

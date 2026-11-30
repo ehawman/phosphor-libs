@@ -10,7 +10,10 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 
+#include <QtMath>
+
 #include <algorithm>
+#include <utility>
 
 namespace PhosphorConfig {
 
@@ -44,6 +47,82 @@ QVector<ChoiceDef> Schema::choicesFor(const QString& group, const QString& key) 
         return def->choices;
     }
     return {};
+}
+
+std::optional<KeyRange> Schema::rangeFor(const QString& group, const QString& key) const
+{
+    if (const KeyDef* def = findKey(group, key)) {
+        return def->range();
+    }
+    return std::nullopt;
+}
+
+// ─── KeyDef and RangeValidator ───────────────────────────────────────────────
+
+std::optional<KeyRange> KeyDef::range() const
+{
+    if (const auto* ranged = validator.target<RangeValidator>()) {
+        return ranged->range();
+    }
+    return std::nullopt;
+}
+
+RangeValidator::RangeValidator(KeyRange range, Coerce coerce)
+    : m_range(std::move(range))
+    , m_coerce(std::move(coerce))
+{
+}
+
+QVariant RangeValidator::operator()(const QVariant& value) const
+{
+    return m_coerce(value);
+}
+
+const KeyRange& RangeValidator::range() const
+{
+    return m_range;
+}
+
+RangeValidator clampDouble(double minimum, double maximum)
+{
+    return RangeValidator({minimum, maximum}, [minimum, maximum](const QVariant& v) -> QVariant {
+        const double d = v.toDouble();
+        // qBound on NaN is unspecified: every comparison with NaN is false, so
+        // the result would depend on the argument order. NaN is not a value,
+        // so it goes to the minimum.
+        if (qIsNaN(d)) {
+            return minimum;
+        }
+        return qBound(minimum, d, maximum);
+    });
+}
+
+RangeValidator clampInt(int minimum, int maximum)
+{
+    return RangeValidator({minimum, maximum}, [minimum, maximum](const QVariant& v) -> QVariant {
+        return qBound(minimum, v.toInt(), maximum);
+    });
+}
+
+RangeValidator clampIntOrDefault(int minimum, int maximum, int fallback)
+{
+    return RangeValidator({minimum, maximum}, [minimum, maximum, fallback](const QVariant& v) -> QVariant {
+        // Through toDouble, not toInt: toInt wraps a JSON number too large for
+        // an int and still reports ok, and the wrapped value is often
+        // negative, so it would clamp to the strictest setting.
+        bool ok = false;
+        const double raw = v.toDouble(&ok);
+        if (!ok || qIsNaN(raw)) {
+            return fallback;
+        }
+        if (raw <= static_cast<double>(minimum)) {
+            return minimum;
+        }
+        if (raw >= static_cast<double>(maximum)) {
+            return maximum;
+        }
+        return static_cast<int>(qRound(raw));
+    });
 }
 
 // ─── MigrationRunner ─────────────────────────────────────────────────────────
