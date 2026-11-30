@@ -54,7 +54,7 @@ inline constexpr QLatin1String HostApi("placement");
 /// workspace slot bound with it. phosphor-zones' `LayoutRegistry::QuickSlotCount` does
 /// not depend on phosphor-protocol; the daemon's LayoutAdaptor, which links
 /// both, static_asserts the two equal. The settings app's QuickLayoutSlotsCard.qml
-/// (plasmazones/src/settings/qml/pages/layouts/) spells the count as the
+/// (plasmazones/qml/settings/pages/layouts/) spells the count as the
 /// literal `model` of its slot Repeater, because QML cannot read this header,
 /// and that one has to be changed in step by hand.
 inline constexpr int QuickLayoutSlotCount = 9;
@@ -197,7 +197,7 @@ inline constexpr QLatin1String Activities("activities");
 /// WindowColorKeys forward to these) and the effect's TilingHandler reads them;
 /// this is the ONE home for the spellings, so a rename is a compile error on
 /// both sides rather than a silently dropped override. The XML DocStrings in
-/// plasmazones/dbus/org.phosphor_works.Placement.Tiling.xml (and a few C++ doc
+/// plasmazones/data/dbus/org.phosphor_works.Placement.Tiling.xml (and a few C++ doc
 /// comments) repeat the spellings as prose only.
 namespace ScrollTabKey {
 inline constexpr QLatin1String TabStyle("tabStyle");
@@ -237,7 +237,7 @@ inline constexpr QLatin1String FontStrikeout("fontStrikeout");
 /// TilingHandler reads it; one home for the spellings, on
 /// ScrollTabKey's terms, so a rename is a compile error on both sides rather
 /// than a lookup that silently misses its diagnostic label. The XML DocString
-/// in plasmazones/dbus/org.phosphor_works.Placement.Scrolling.xml repeats them
+/// in plasmazones/data/dbus/org.phosphor_works.Placement.Scrolling.xml repeats them
 /// as prose only.
 namespace ScrollBehaviourKey {
 inline constexpr QLatin1String FocusFollowsMouse("focusFollowsMouse");

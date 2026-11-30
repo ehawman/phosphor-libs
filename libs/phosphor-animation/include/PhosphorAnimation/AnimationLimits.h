@@ -146,7 +146,7 @@ constexpr int DefaultAnimationSequenceMode = SequenceModeCascade;
 ///    Neither `paint_pipeline.cpp` nor `desktoptransitionmanager.cpp`
 ///    clamps the integrator dt itself; they route through this helper.
 ///    The desktop switch uploads no `iTimeDelta` uniform.
-/// A synthetic fixed step (`plasmazones/tools/shader-render` renders at 1/fps)
+/// A synthetic fixed step (PlasmaZones' `tools/shader-render` renders at 1/fps)
 /// cannot spike and needs no clamp.
 ///
 /// NOT clamped, and deliberately out of this library's reach:

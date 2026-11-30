@@ -5,7 +5,7 @@
  * @file test_rulestore.cpp
  * @brief Library-level unit tests for RuleStore.
  *
- * The daemon-side test (tests/unit/config/test_rule_store.cpp) covers
+ * The daemon-side test (plasmazones/tests/config/test_rule_store.cpp) covers
  * round-trip persistence and the basic mutation API. This library-level test
  * pins the contract additions that test does not exercise:
  *   - missing / malformed file load → empty set,

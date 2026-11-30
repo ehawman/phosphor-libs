@@ -363,7 +363,7 @@ inline constexpr const char* kIAnchorSize = "iAnchorSize";
 /// collapses to (0, 0) only when the expanded geometry equals the frame
 /// (an undecorated, shadowless window). Shaders MUST apply the
 /// anchor-space remap (`anchorRemap` in anchor_remap.glsl) on both
-/// runtimes; `plasmazones/tests/unit/ui/effect/test_anchor_uniforms.cpp` pins the kwin
+/// runtimes; `plasmazones/tests/ui/effect/test_anchor_uniforms.cpp` pins the kwin
 /// inset values.
 inline constexpr const char* kIAnchorPosInFbo = "iAnchorPosInFbo";
 
@@ -725,7 +725,7 @@ inline QString colorKey(int slot)
 // If anyone reorders `BaseUniforms`, those asserts fail at compile time
 // and the canonical GLSL header has to be updated to match. The GLSL side
 // is exercised at build time by
-// `plasmazones/tests/unit/ui/shaders/test_animation_shader_bake.cpp`, which runs every
+// `plasmazones/tests/ui/shaders/test_animation_shader_bake.cpp`, which runs every
 // built-in animation shader through `qsb` (which in turn computes
 // std140 offsets) — a layout drift would surface there as a bake
 // failure.

@@ -46,7 +46,7 @@ private Q_SLOTS:
 
     // DragPolicy and DragOutcome have NO wire round-trip coverage anywhere.
     // This comment used to claim test_compositor_common covered them; it does
-    // not — tests/unit/compositor-common/test_wire_types.cpp does not include
+    // not — plasmazones/tests/compositor-common/test_wire_types.cpp does not include
     // DragMarshalling.h and names neither type. The gap matters more for these
     // two than for their neighbours, because DragPolicy's marshaller is the
     // one that does a real transform (enum to legacy wire string) and its

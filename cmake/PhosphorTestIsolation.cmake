@@ -31,7 +31,7 @@
 
 find_program(_phosphor_dbus_run_session dbus-run-session)
 
-# Beside this module rather than under `plasmazones/tests/unit`, so an LGPL library test tree
+# Beside this module rather than under `plasmazones/tests`, so an LGPL library test tree
 # does not reach into the GPL app test tree for it. (The conf file is LGPL for the
 # same reason.)
 #
@@ -149,7 +149,7 @@ endfunction()
 # Apply the isolation and the offscreen platform to EVERY test registered in the
 # calling directory so far.
 #
-# This sweep existed as a verbatim copy in plasmazones/tests/unit and again in
+# This sweep existed as a verbatim copy in plasmazones/tests and again in
 # phosphor-shell/tests. Two copies of the part that must not drift is exactly
 # what the plasmazones comment warned about, and they had already begun to
 # diverge, so it lives here once instead.

@@ -37,7 +37,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   `PhosphorLayout`, `PhosphorSurfaceShaders` and `PhosphorPointerShaders`.
 - QML modules: `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control`, `Phosphor.Ipc`.
 - `data/schemas/` holds the JSON schemas of the shared pack contracts. PlasmaZones'
-  `scripts/validate-json-schemas.py` reads them from the pinned commit.
+  `tools/validate-json-schemas.py` reads them from the pinned commit.
 
 ## Build and test
 
@@ -68,7 +68,7 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
 - `cmake/PhosphorDependencies.cmake` is the only place the pins live: Luau, jsoncons, CPM.cmake and, for the tests,
   phosphor-shader-packs. `nix/package.nix` repeats Luau and jsoncons. Offline builds use
   `-DPHOSPHOR_DEPS_ARCHIVES=<dir>`, filled by `cmake -DPHOSPHOR_DEPS_FETCH=<dir> -P cmake/PhosphorDependencies.cmake`.
-- After a bump, run `PHOSPHOR_LIBS_DIR=<this checkout> scripts/check-conventions.py` in PlasmaZones. Its dep-pins
+- After a bump, run `PHOSPHOR_LIBS_DIR=<this checkout> tools/check-conventions.py` in PlasmaZones. Its dep-pins
   rule names every recipe there that misses the new pin.
 - Each shared library has `SOVERSION 0`, except `phosphor-channel`, whose soname carries `major.minor` below 1.0.
   There is no ABI check yet.

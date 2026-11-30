@@ -48,7 +48,7 @@
 # Bumping a pin: change its VERSION, URL, FILE and SHA256 together, with the
 # hash taken from a download you checked, never from whatever the next
 # configure fetched. Then, in PlasmaZones, run
-#   PHOSPHOR_LIBS_DIR=<this checkout> scripts/check-conventions.py
+#   PHOSPHOR_LIBS_DIR=<this checkout> tools/check-conventions.py
 # (without the variable, the check reads the phosphor-libs commit PlasmaZones
 # pins now). Its dep-pins rule names every packaging recipe there that does
 # not carry the new pin, and every recipe that still fetches an archive no
