@@ -15,7 +15,7 @@
 // descriptor validators check every one of them at load, and the APPEARANCE numbers
 // (MaxBorderWidth, MaxAnimationDurationMs) are re-checked on the way out by the
 // compositor, which static_asserts against these very constants
-// (plasmazones/kwin-effect/plasmazoneseffect/shader_resolve.cpp). The chain and preset bounds
+// (PlasmaZones' kwin-effect/plasmazoneseffect/shader_resolve.cpp). The chain and preset bounds
 // below are enforced at this load boundary ONLY — no consumer re-derives them — so
 // they live here for one vocabulary rather than for a second check.
 //
@@ -283,7 +283,7 @@ inline constexpr double MaxAnimationDurationMs = 2000.0;
 /// Upper bound for the context-domain gap actions (`SetInnerGap`,
 /// `SetOuterGap`, and the four per-side variants), in logical px. Equal to
 /// `PlasmaZones::Defaults::MaxGap` / `PhosphorEngine::GeometryDefaults::MaxGap`
-/// (pinned by a static_assert in plasmazones/src/daemon/daemon.cpp). This is the range the
+/// (pinned by a static_assert in plasmazones/src/daemon.cpp). This is the range the
 /// rule editor OFFERS: it is published as the parameter's schema `max`, which
 /// is the spin box's ceiling, and every placement arm clamps a resolved gap to
 /// it, so a larger value could never be drawn anyway.
@@ -362,10 +362,10 @@ inline constexpr double MaxTabIndicatorLengthRatio = 1.0;
 /// is mirrored at three more sites, so widening it means editing four places.
 /// The config layer owns the canonical pair
 /// (ConfigDefaults::scrollingTabIndicatorFontWeight{Min,Max}() in
-/// plasmazones/src/config/configdefaults_scrolling.h). The KWin effect mirrors it twice:
-/// kFontWeightMin / kFontWeightMax in plasmazones/kwin-effect/tilinghandler/scrolltabs.cpp
+/// PlasmaZones' libs/plasmazones-core/src/config/configdefaults_scrolling.h). The KWin effect mirrors it twice:
+/// kFontWeightMin / kFontWeightMax in PlasmaZones' kwin-effect/tilinghandler/scrolltabs.cpp
 /// name it, and the global loader in
-/// plasmazones/kwin-effect/plasmazoneseffect/daemon_settings_scrolltabs.cpp spells it as
+/// PlasmaZones' kwin-effect/plasmazoneseffect/daemon_settings_scrolltabs.cpp spells it as
 /// bare literals.
 ///
 /// The floor is 100, not 0 — a zero weight is not a lighter font, it is an

@@ -54,7 +54,7 @@ inline constexpr QLatin1String HostApi("placement");
 /// workspace slot bound with it. phosphor-zones' `LayoutRegistry::QuickSlotCount` does
 /// not depend on phosphor-protocol; the daemon's LayoutAdaptor, which links
 /// both, static_asserts the two equal. The settings app's QuickLayoutSlotsCard.qml
-/// (plasmazones/qml/settings/pages/layouts/) spells the count as the
+/// (PlasmaZones' settings/qml/pages/layouts/) spells the count as the
 /// literal `model` of its slot Repeater, because QML cannot read this header,
 /// and that one has to be changed in step by hand.
 inline constexpr int QuickLayoutSlotCount = 9;
@@ -253,9 +253,9 @@ inline constexpr QLatin1String VerticalAxis("verticalAxis");
 /// daemon's visibleStripJson wire
 /// (plasmazones/src/dbus/scrollingadaptor/scrollingadaptor.cpp), the daemon's
 /// own OSD strip card, which builds its zone maps in-process without crossing
-/// the bus (plasmazones/src/daemon/daemon/stripzones.h), the settings app,
+/// the bus (plasmazones/src/daemon/stripzones.h), the settings app,
 /// which reshapes the wire into the same zone maps
-/// (plasmazones/src/settings/controller/settingscontroller_session.cpp), and
+/// (PlasmaZones' settings/src/controller/settingscontroller_session.cpp), and
 /// the Phosphor shell's placement map, which reads TabCount off the wire to
 /// count a tabbed column's stack
 /// (phosphor-shell-libs/libs/phosphor-shell/src/placementmapparser.cpp). One
@@ -284,7 +284,7 @@ namespace StripPreviewKey {
 /// null rect is on the compositor's.
 inline constexpr QLatin1String TabCount("tabCount");
 /// The tile's own 0-based tab within that count. Note the strip-card payload
-/// (plasmazones/src/common/stripcardserialize.cpp) spells an unrelated BOOLEAN the same
+/// (PlasmaZones' libs/plasmazones-core/src/common/stripcardserialize.cpp) spells an unrelated BOOLEAN the same
 /// way for a different consumer; the two never meet, but a grep for the
 /// spelling finds both.
 inline constexpr QLatin1String ActiveTab("activeTab");

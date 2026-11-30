@@ -106,7 +106,7 @@ class MyPlugin : public PhosphorCompositor::IGeometryHandler,
 
 | Compositor | Adapter | Location |
 |------------|---------|----------|
-| KWin 6 | `KWinCompositorBridge` | `plasmazones/kwin-effect/compositor/compositorbridge.{h,cpp}` |
+| KWin 6 | `KWinCompositorBridge` | PlasmaZones' `kwin-effect/compositor/compositorbridge.{h,cpp}` |
 
 ## Architecture
 

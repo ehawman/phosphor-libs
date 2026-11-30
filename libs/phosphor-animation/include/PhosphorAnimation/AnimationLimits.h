@@ -29,7 +29,7 @@
  *    (`shader_config_dbus.cpp`), which bounds the motion cascade's
  *    resolved DURATION at the source,
  *  - `ShaderInternal::resolveTransitionLifetimeMs`
- *    (`plasmazones/kwin-effect/plasmazoneseffect/shader_internal.h`), which bounds a
+ *    (PlasmaZones' `kwin-effect/plasmazoneseffect/shader_internal.h`), which bounds a
  *    shader transition's LIFETIME and folds in the spring settle-time
  *    rule. Both the per-window transition (`shader_transitions.cpp`) and
  *    the desktop switch (`desktoptransitionmanager.cpp`) route through
