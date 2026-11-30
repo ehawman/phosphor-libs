@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Added
 
+- phosphor-control: `ConfigPageController`, one generic page controller for a page whose settings are data: a list of
+  `ConfigEntry` (anchor, group, key, section) over a `ConfigValueSource`. QML binds each setting by its anchor through
+  the `values` map, and reads its type, default, range, choices and description from `meta(anchor)`. The staging
+  (dirty, apply, discard, reset of the page or of one section) is generic over the keys.
+  ([workspace#58](https://github.com/phosphor-works/workspace/issues/58))
 - phosphor-config: `RangeValidator`, a validator that tells its range. `KeyDef::range()` and `Schema::rangeFor()`
   read the range of a key back as data. `clampDouble`, `clampInt` and `clampIntOrDefault` make the usual range
   validators. ([workspace#58](https://github.com/phosphor-works/workspace/issues/58))

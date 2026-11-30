@@ -72,6 +72,7 @@ phosphorcontrol_add_test(test_dbus_bridge)
 phosphorcontrol_add_test(test_search_ranker)
 phosphorcontrol_add_test(test_search_controller)
 phosphorcontrol_add_test(test_sidebar_rows)
+phosphorcontrol_add_test(test_config_page_controller)
 # Parses metadata only, so it needs no fixture module.
 phosphorcontrol_add_test(test_module_metadata)
 # Runs the build tool on files of its own, so it needs no fixture module

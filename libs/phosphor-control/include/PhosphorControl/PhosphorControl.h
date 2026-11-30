@@ -14,6 +14,7 @@
 // SearchController, SearchEntry, SearchRanker, SidebarRows). Single-class
 // headers remain available for callers that want to limit what they bring in.
 #include "PhosphorControl/ApplicationController.h"
+#include "PhosphorControl/ConfigPageController.h"
 #include "PhosphorControl/DBusBridge.h"
 #include "PhosphorControl/ISearchProvider.h"
 #include "PhosphorControl/LocalizedContext.h"

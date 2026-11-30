@@ -164,6 +164,8 @@ set(phosphorcontrol_public_HDRS
     include/PhosphorControl/ModuleHost.h
     include/PhosphorControl/ExtensionSlotModel.h
     include/PhosphorControl/ModulePlaceholderPage.h
+    include/PhosphorControl/ConfigValueSource.h
+    include/PhosphorControl/ConfigPageController.h
 )
 
 set(phosphorcontrol_SRCS
@@ -189,6 +191,9 @@ set(phosphorcontrol_SRCS
     src/moduleconfigbackends.cpp
     src/extensionslotmodel.cpp
     src/moduleplaceholderpage.cpp
+    src/configvaluesource.cpp
+    src/configpagecontroller.cpp
+    src/configvaluemap_p.h
 )
 
 # NOTE: three near-identical targets (PhosphorControl C++ lib +
