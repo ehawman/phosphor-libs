@@ -5,7 +5,10 @@
 
 #include <PhosphorShaders/CustomParamsKey.h>
 
+#include <QRandomGenerator>
 #include <QString>
+
+#include <cmath>
 
 namespace PhosphorAnimationShaders {
 
@@ -298,6 +301,31 @@ inline constexpr const char* kIDate = "iDate";
 /// `p_reversed` / `legProgress()` helpers in the canonical header, which
 /// encode this rule once.
 inline constexpr const char* kIIsReversed = "iIsReversed";
+
+/// `float iLegSeed` is a per-leg random seed in [0, 1). The host draws a fresh
+/// value when a leg starts and holds it for the whole leg. On the kwin path a
+/// leg starts with a window transition install or supersession, a desktop
+/// switch, or a new scroll leg. On the daemon path it starts with a leg attach
+/// or a reused-item leg in `SurfaceAnimator`. A pack that wants a new random
+/// pattern on every play, but a stable one within a play, offsets its hash
+/// input by this value. Packs that do not read it are unaffected, and the
+/// linker drops the uniform.
+///
+/// Daemon: `BaseUniforms::iLegSeed` at UBO offset 664, carved out of the pad
+/// after iIsReversed. Overlay and pointer hosts leave it 0. Draw the value
+/// with `drawLegSeed()` so both runtimes use one generator and one range.
+inline constexpr const char* kILegSeed = "iLegSeed";
+
+/// A fresh `iLegSeed` value, uniform in [0, 1) at float precision.
+///
+/// `QRandomGenerator::generateDouble()` returns [0, 1) as a double, but the
+/// cast to float rounds the top of that range up to exactly 1.0f, which the
+/// contract excludes. The clamp keeps the half-open range the packs rely on.
+inline float drawLegSeed()
+{
+    const float seed = static_cast<float>(QRandomGenerator::global()->generateDouble());
+    return seed < 1.0f ? seed : std::nextafter(1.0f, 0.0f);
+}
 
 /// `vec4 iSurfaceScreenPos` — the shader surface's position plus the
 /// host screen dimensions, both in logical pixels.
@@ -718,7 +746,7 @@ inline QString colorKey(int slot)
 //
 // The C++ side of the contract is pinned by `static_assert(offsetof(...))`
 // statements in `<PhosphorShaders/BaseUniforms.h>` for every BASE field
-// declared in the GLSL UBO (through iIsReversed at byte 660); the anchor
+// declared in the GLSL UBO (through iLegSeed at byte 664); the anchor
 // tail (iSurfaceScreenPos .. iMoveMesh, bytes 672-1343, 1344 total)
 // is supplied by AnimationUniformExtension and pinned by the size
 // static_asserts in `<PhosphorAnimation/AnimationUniformExtension.h>`.

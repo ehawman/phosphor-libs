@@ -125,6 +125,10 @@ struct UboFrameState
     // ── Direction signal ───────────────────────────────────────────────
     bool isReversed = false;
 
+    // ── Per-leg random seed (iLegSeed) ─────────────────────────────────
+    /// In [0, 1), held for one leg. 0 for hosts with no legs (overlays).
+    float legSeed = 0.0f;
+
     // ── iDate throttle gating ──────────────────────────────────────────
     /// Whether the first full upload has happened. The profile uses this
     /// (with sceneDataDirty) to gate the 1 Hz iDate wall-clock refresh.

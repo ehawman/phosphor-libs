@@ -16,6 +16,8 @@
 #include <QElapsedTimer>
 #include <QQuickWindow>
 
+#include <cmath>
+
 namespace PhosphorRendering {
 
 // ============================================================================
@@ -188,6 +190,26 @@ void ShaderEffect::setIsReversed(bool reverse)
     // imperatively at each leg attach; the property + signal close the
     // asymmetry without changing the imperative call site.
     Q_EMIT isReversedChanged();
+    update();
+}
+
+void ShaderEffect::setLegSeed(qreal seed)
+{
+    // [0, 1) is the contract every pack relies on, so hold it here rather than
+    // trust each host. A NaN falls to 0 through the !(>= 0) test. The upper
+    // bound is tested at float precision because the node uploads a float, and
+    // a double just below 1 rounds up to 1.0f. The double test comes first, so
+    // the cast runs only below 1 and a value above FLT_MAX is never cast.
+    if (!(seed >= 0.0)) {
+        seed = 0.0;
+    } else if (seed >= 1.0 || static_cast<float>(seed) >= 1.0f) {
+        seed = static_cast<qreal>(std::nextafter(1.0f, 0.0f));
+    }
+    if (m_legSeed == seed) {
+        return;
+    }
+    m_legSeed = seed;
+    Q_EMIT legSeedChanged();
     update();
 }
 

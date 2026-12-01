@@ -34,6 +34,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-rules: the window action `keepPlacement` (slot `keep-placement`, a bool `value`, tag `EffectVerdict`). A
   rule with value true keeps a matched window in the rect that its engine placed it in: the zone, the tile or the
   column. The compositor reads it in every engine mode.
+- phosphor-animation, phosphor-rendering and phosphor-shaders: `iLegSeed`, a per-leg random value in [0, 1) in the
+  animation uniform contract. It is the float at std140 offset 664 of `BaseUniforms`, in the pad after `iIsReversed`,
+  so the block stays 672 bytes. `SurfaceAnimator` draws a fresh value for each leg, also when it reuses a parked
+  shader item. `ShaderEffect` has a `legSeed` property that holds the value in [0, 1).
+  `AnimationShaderContract::drawLegSeed()` gives a host the same generator and range. A pack that offsets a hash by
+  the value gets a new pattern on each play and a stable pattern during the play.
+  ([workspace#115](https://github.com/phosphor-works/workspace/issues/115))
 - phosphor-control: `ConfigPageController`, one generic page controller for a page whose settings are data: a list of
   `ConfigEntry` (anchor, group, key, section) over a `ConfigValueSource`. QML binds each setting by its anchor through
   the `values` map, and reads its type, default, range, choices and description from `meta(anchor)`. The staging

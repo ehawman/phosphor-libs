@@ -90,6 +90,7 @@ class PHOSPHORRENDERING_EXPORT ShaderEffect : public QQuickItem
     Q_PROPERTY(QSizeF iResolution READ iResolution WRITE setIResolution NOTIFY iResolutionChanged FINAL)
     Q_PROPERTY(QPointF iMouse READ iMouse WRITE setIMouse NOTIFY iMouseChanged FINAL)
     Q_PROPERTY(bool isReversed READ isReversed WRITE setIsReversed NOTIFY isReversedChanged FINAL)
+    Q_PROPERTY(qreal legSeed READ legSeed WRITE setLegSeed NOTIFY legSeedChanged FINAL)
 
     /// Auto-tick mode. When true, this item hooks the host QQuickWindow's
     /// per-frame signal and advances iTime / iTimeDelta / iFrame on every
@@ -261,6 +262,16 @@ public:
     /// for hide). Symmetric shaders ignore the value; asymmetric shaders
     /// branch on it (see canonical animation_uniforms.glsl docs).
     void setIsReversed(bool reverse);
+
+    qreal legSeed() const
+    {
+        return m_legSeed;
+    }
+    /// Per-leg random seed forwarded to ShaderNodeRhi → BaseUniforms::iLegSeed.
+    /// SurfaceAnimator draws a fresh value in [0, 1) on every leg. A host
+    /// that replays a leg (the settings preview) draws its own. The value is
+    /// clamped into [0, 1).
+    void setLegSeed(qreal seed);
 
     QSizeF iResolution() const
     {
@@ -773,6 +784,7 @@ Q_SIGNALS:
     void iResolutionChanged();
     void iMouseChanged();
     void isReversedChanged();
+    void legSeedChanged();
     void playingChanged();
     void shaderSourceChanged();
     void vertexShaderUrlChanged();
@@ -949,6 +961,7 @@ private:
     QPointF m_iMouse;
     int m_iFrame = 0;
     bool m_isReversed = false;
+    qreal m_legSeed = 0.0;
     bool m_playing = false;
     QMetaObject::Connection m_playingConnection;
     /// Assigned on both arms of the version split: the window's DPR notifier

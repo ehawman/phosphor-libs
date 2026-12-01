@@ -54,6 +54,7 @@ void ShaderNodeRhi::syncBaseUniforms(QRhi* rhi)
     state.mouseX = static_cast<float>(m_mousePosition.x());
     state.mouseY = static_cast<float>(m_mousePosition.y());
     state.isReversed = m_isReversed;
+    state.legSeed = m_legSeed;
     state.didFullUploadOnce = m_didFullUploadOnce;
     state.sceneDataDirty = m_sceneDataDirty;
     // The NDC Y-flip is a per-render-TARGET decision, not a per-backend
@@ -280,7 +281,7 @@ void ShaderNodeRhi::uploadExtensionToUbo(QRhiResourceUpdateBatch* batch)
 //                        releaseRhiResources
 //   m_sceneDataDirty  ← setResolution, setMousePosition, setCustomParams,
 //                        setCustomColor, setAudioSpectrum, setUserTexture,
-//                        setIsReversed, setWallpaperTexture, setUseWallpaper,
+//                        setIsReversed, setLegSeed, setWallpaperTexture, setUseWallpaper,
 //                        setBackdropRect, setSourceTextureProvider (the
 //                        provider-cleared arm), and the surface-contract setters
 //                        (setSurfaceOpacity, setSurfaceScale, setSurfaceFocused,

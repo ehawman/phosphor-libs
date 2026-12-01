@@ -17,13 +17,11 @@
  *   - the `setIsReversed(!isShowLeg)` runtime pushes (runLeg's reuse path
  *     in surfaceanimator_tracks.cpp and the fresh-attach path in
  *     surfaceanimator_shaderattach.cpp) are not behaviourally tested
- *     here. Exercising them would
- *     require reading the `isReversed` Q_PROPERTY off the dynamically-
- *     constructed ShaderEffect. (A discoverable pack and an attached
- *     ShaderEffect are both cheap — see
- *     beginShow_refuses_compositor_only_pack below, which builds a pack in a
- *     QTemporaryDir, and note attachShaderToAnchor falls back to the target
- *     when no tagged anchor exists. Only the property read is real work.) The contract IS verified at the
+ *     here. The `setLegSeed` push beside them IS tested:
+ *     each_shader_leg_draws_a_fresh_leg_seed reads `legSeed` off the
+ *     dynamically-constructed ShaderEffect through collectShaderEffects, on
+ *     the fresh-attach path and the reuse path. An `isReversed` test can use
+ *     the same helper. The isReversed contract IS verified at the
  *     compile / bake layer: `test_animation_shader_preamble_bake` runs
  *     every daemon-eligible shader's fragment stage through SPIR-V with
  *     the canonical UBO including `iIsReversed` (compositor-only packs
@@ -31,17 +29,39 @@
  *     `test_animation_shader_kwin_bake`'s KWin-branch compile, when a
  *     desktop-GL 4.5 context is available). The runtime push is mechanical (`shaderItem->
  *     setIsReversed(!isShowLeg)`) — when extending behavioural coverage
- *     here, mock the ShaderEffect output via a `QQuickItem` subclass
- *     exposing the `isReversed` Q_PROPERTY and have the test's content
- *     item host one tagged `shaderAnchor: true`.
+ *     here, read `isReversed` off the built ShaderEffect the way
+ *     each_shader_leg_draws_a_fresh_leg_seed reads `legSeed`.
  */
 #include "SurfaceAnimatorTestHarness.h"
 
+#include <PhosphorAnimation/AnimationShaderContract.h>
 #include <PhosphorAnimation/AnimationShaderRegistry.h>
+#include <PhosphorRendering/ShaderEffect.h>
 
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+
+#include <cmath>
+#include <limits>
+
+namespace {
+/// Every ShaderEffect under @p root, depth first. SurfaceAnimator parents its
+/// shader tower by item, not by QObject, so findChildren cannot see it.
+void collectShaderEffects(QQuickItem* root, QList<PhosphorRendering::ShaderEffect*>& out)
+{
+    if (!root) {
+        return;
+    }
+    if (auto* effect = qobject_cast<PhosphorRendering::ShaderEffect*>(root)) {
+        out.append(effect);
+    }
+    const auto children = root->childItems();
+    for (QQuickItem* child : children) {
+        collectShaderEffects(child, out);
+    }
+}
+} // namespace
 
 class TestSurfaceAnimator : public QObject
 {
@@ -1462,6 +1482,120 @@ private Q_SLOTS:
         });
         QCOMPARE(hides, 2);
         QVERIFY2(anim.hasParkedShaders(), "an invisible hide must leave the parked tower for the next real leg");
+
+        delete surface;
+    }
+
+    /// The legSeed property holds the contract's [0, 1) range whatever a host
+    /// writes. A negative or NaN value reads 0, and 1 or more reads the largest
+    /// float below 1, so the uploaded float never reaches 1.0f.
+    void legSeed_property_clamps_to_the_contract_range()
+    {
+        PhosphorRendering::ShaderEffect item;
+        QCOMPARE(item.legSeed(), 0.0);
+        item.setLegSeed(0.25);
+        QCOMPARE(item.legSeed(), 0.25);
+        item.setLegSeed(-0.5);
+        QCOMPARE(item.legSeed(), 0.0);
+        item.setLegSeed(std::numeric_limits<qreal>::quiet_NaN());
+        QCOMPARE(item.legSeed(), 0.0);
+        const qreal topFloat = static_cast<qreal>(std::nextafter(1.0f, 0.0f));
+        item.setLegSeed(1.0);
+        QCOMPARE(item.legSeed(), topFloat);
+        item.setLegSeed(std::nextafter(1.0, 0.0));
+        QCOMPARE(item.legSeed(), topFloat);
+        QVERIFY(static_cast<float>(item.legSeed()) < 1.0f);
+    }
+
+    /// Every shader leg gets a fresh iLegSeed in [0, 1). The fresh-attach path
+    /// (a hide with nothing parked) and the reuse path (the show that claims the
+    /// parked tower) each draw one. Two draws that match would mean a path that
+    /// forgot to draw, since equal 24-bit draws have a chance of 2^-24.
+    void each_shader_leg_draws_a_fresh_leg_seed()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString packDir = tmp.path() + QStringLiteral("/seed-probe");
+        QVERIFY(QDir(tmp.path()).mkpath(QStringLiteral("seed-probe")));
+        {
+            QFile meta(packDir + QStringLiteral("/metadata.json"));
+            QVERIFY(meta.open(QIODevice::WriteOnly));
+            meta.write(R"({"id":"seed-probe","name":"Seed","description":"probe",)"
+                       R"("author":"test","version":"1.0","category":"Test",)"
+                       R"("fragmentShader":"effect.frag","parameters":[],"appliesTo":["appearance"]})");
+        }
+        {
+            QFile frag(packDir + QStringLiteral("/effect.frag"));
+            QVERIFY(frag.open(QIODevice::WriteOnly));
+            frag.write("void main(){}\n");
+        }
+
+        PhosphorAnimationShaders::AnimationShaderRegistry shaderRegistry;
+        shaderRegistry.addSearchPath(tmp.path());
+        shaderRegistry.refresh();
+        QVERIFY2(shaderRegistry.effect(QStringLiteral("seed-probe")).isValid(), "fixture pack must resolve");
+
+        SurfaceAnimator::Config cfg;
+        cfg.showProfile = QStringLiteral("test.show");
+        cfg.hideProfile = QStringLiteral("test.hide");
+        cfg.showShaderEffectId = QStringLiteral("seed-probe");
+        cfg.showShaderProfile = QStringLiteral("test.show");
+        cfg.hideShaderEffectId = QStringLiteral("seed-probe");
+        cfg.hideShaderProfile = QStringLiteral("test.hide");
+        SurfaceAnimator anim(m_registry, cfg);
+        anim.setAnimationShaderRegistry(&shaderRegistry);
+
+        PhosphorLayer::Testing::MockTransport t;
+        PhosphorLayer::Testing::MockScreenProvider s;
+        auto deps = PhosphorLayer::Testing::makeDeps(&t, &s);
+        SurfaceFactory f(deps);
+
+        PhosphorLayer::SurfaceConfig sc;
+        sc.role = PhosphorShellPatterns::Modal();
+        sc.contentItem = std::make_unique<QQuickItem>();
+        sc.screen = s.primary();
+        sc.keepMappedOnHide = true;
+        sc.debugName = QStringLiteral("seed-probe-test");
+
+        auto* surface = f.create(std::move(sc));
+        QVERIFY(surface);
+        surface->warmUp();
+        QQuickItem* target = animatedItem(surface);
+        QVERIFY(target);
+        target->setOpacity(1.0);
+
+        // The seed of the one live shader item, read while its leg runs.
+        auto liveSeed = [surface]() -> qreal {
+            QList<PhosphorRendering::ShaderEffect*> effects;
+            collectShaderEffects(surface->window()->contentItem(), effects);
+            return effects.size() == 1 ? effects.first()->legSeed() : -1.0;
+        };
+
+        int hides = 0;
+        anim.beginHide(surface, target, [&hides]() {
+            ++hides;
+        });
+        const qreal hideSeed = liveSeed();
+        QVERIFY2(hideSeed >= 0.0 && hideSeed < 1.0, "the attached hide leg must carry a seed in [0, 1)");
+        QVERIFY(waitFor(
+            [&hides] {
+                return hides == 1;
+            },
+            500));
+        QVERIFY2(anim.hasParkedShaders(), "the hide leg must park its tower for the show to reuse");
+
+        int shows = 0;
+        anim.beginShow(surface, target, [&shows]() {
+            ++shows;
+        });
+        const qreal showSeed = liveSeed();
+        QVERIFY2(showSeed >= 0.0 && showSeed < 1.0, "the reused show leg must carry a seed in [0, 1)");
+        QVERIFY2(showSeed != hideSeed, "the reused leg must draw its own seed, not keep the parked one");
+        QVERIFY(waitFor(
+            [&shows] {
+                return shows == 1;
+            },
+            500));
 
         delete surface;
     }

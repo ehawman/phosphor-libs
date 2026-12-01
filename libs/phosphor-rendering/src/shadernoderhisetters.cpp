@@ -128,6 +128,16 @@ void ShaderNodeRhi::setIsReversed(bool reverse)
     m_sceneDataDirty = true;
 }
 
+void ShaderNodeRhi::setLegSeed(float seed)
+{
+    if (m_legSeed == seed) {
+        return;
+    }
+    m_legSeed = seed;
+    m_uniformsDirty = true;
+    m_sceneDataDirty = true;
+}
+
 // ============================================================================
 // Custom Params (indexed API)
 // ============================================================================

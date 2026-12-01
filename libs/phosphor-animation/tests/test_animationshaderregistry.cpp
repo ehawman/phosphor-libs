@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -622,6 +623,21 @@ private Q_SLOTS:
         // form would diverge from it on those systems.
         QCOMPARE(QFileInfo(effects[0].textures[0].path).canonicalFilePath(),
                  QFileInfo(QDir(effDir).filePath(QStringLiteral("atlas.png"))).canonicalFilePath());
+    }
+
+    /// drawLegSeed() stays in the half-open [0, 1) range the contract promises.
+    /// It must also vary, because a host that called it once and cached the
+    /// value would hand every leg the same pattern.
+    void testDrawLegSeedIsHalfOpenAndVaries()
+    {
+        using PhosphorAnimationShaders::AnimationShaderContract::drawLegSeed;
+        QSet<float> seen;
+        for (int i = 0; i < 4096; ++i) {
+            const float seed = drawLegSeed();
+            QVERIFY2(seed >= 0.0f && seed < 1.0f, qPrintable(QString::number(double(seed))));
+            seen.insert(seed);
+        }
+        QVERIFY2(seen.size() > 4000, "4096 draws must give nearly 4096 distinct seeds");
     }
 };
 

@@ -3,6 +3,7 @@
 
 #include "surfaceanimator_p.h"
 
+#include <PhosphorAnimation/AnimationShaderContract.h>
 #include <PhosphorAnimation/AnimationShaderItemConfig.h>
 #include <PhosphorAnimation/AnimationShaderRegistry.h>
 #include <PhosphorAnimation/AnimationUniformExtension.h>
@@ -671,6 +672,9 @@ ShaderAttachResult attachShaderToAnchor(QQuickItem* target,
     // it and rely on the iTime flip alone to auto-mirror; matrix and
     // future asymmetric shaders branch on this.
     shaderItem->setIsReversed(!isShowLeg);
+    // A fresh iLegSeed for every leg, so a pack that offsets its hash by it
+    // draws a new pattern on each play. Same generator as the kwin path.
+    shaderItem->setLegSeed(PhosphorAnimationShaders::AnimationShaderContract::drawLegSeed());
 
     const QVariantMap translated =
         PhosphorAnimationShaders::AnimationShaderRegistry::translateAnimationParams(effect, shaderParameters);

@@ -63,6 +63,7 @@ void BaseUniformProfile::fill(const UboFrameState& state)
     m_u.iMouse[2] = state.width > 0 ? state.mouseX / state.width : 0.0f;
     m_u.iMouse[3] = state.height > 0 ? state.mouseY / state.height : 0.0f;
     m_u.iIsReversed = state.isReversed ? 1 : 0;
+    m_u.iLegSeed = state.legSeed;
     // iDate only advances once per second, so the recompute is throttled to that
     // rather than run at frame rate: QDateTime::currentDateTime() is not free and
     // the answer cannot have changed.
@@ -158,7 +159,7 @@ void BaseUniformProfile::fill(const UboFrameState& state)
 //
 //   time      → K_TIME_BLOCK
 //   timeHi && !sceneData → K_TIME_HI (granular wrap-only path)
-//   sceneData → K_SCENE_HEADER (subsumes appFields, timeHi, iIsReversed)
+//   sceneData → K_SCENE_HEADER (subsumes appFields, timeHi, iIsReversed, iLegSeed)
 //   else if appFields → K_APP_FIELDS
 //
 // Broader-subsumes-narrower: when sceneData fires it covers the appFields and

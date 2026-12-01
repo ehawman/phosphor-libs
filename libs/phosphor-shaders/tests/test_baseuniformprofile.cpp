@@ -33,6 +33,7 @@ UboFrameState makeFixedState()
     s.mouseX = 480.0f;
     s.mouseY = 270.0f;
     s.isReversed = true;
+    s.legSeed = 0.375f;
     s.didFullUploadOnce = true;
     s.sceneDataDirty = false;
     for (int i = 0; i < 8; ++i) {
@@ -112,6 +113,7 @@ BaseUniforms makeReference(const UboFrameState& s)
     }
     u.iTimeHi = s.timeHi;
     u.iIsReversed = s.isReversed ? 1 : 0;
+    u.iLegSeed = s.legSeed;
 
     return u;
 }
@@ -176,6 +178,22 @@ private Q_SLOTS:
         QCOMPARE(static_cast<int>(sizeof(reference)), profile.baseSize());
         const int rc = std::memcmp(profile.data(), &reference, sizeof(BaseUniforms));
         QCOMPARE(rc, 0);
+    }
+
+    /// iLegSeed is the float at std140 offset 664, where the animation
+    /// contract's UBO branch declares it, and it reaches the bytes the
+    /// scene-header region uploads.
+    void leg_seed_lands_at_offset_664()
+    {
+        UboFrameState state = makeFixedState();
+        state.legSeed = 0.8125f;
+        BaseUniformProfile profile;
+        profile.fill(state);
+        float atOffset = -1.0f;
+        std::memcpy(&atOffset, static_cast<const char*>(profile.data()) + 664, sizeof(float));
+        QCOMPARE(atOffset, 0.8125f);
+        QVERIFY(664 >= static_cast<int>(UboRegions::K_SCENE_HEADER_OFFSET));
+        QVERIFY(664 + 4 <= static_cast<int>(UboRegions::K_SCENE_HEADER_OFFSET + UboRegions::K_SCENE_HEADER_SIZE));
     }
 
     void app_fields_write_through()

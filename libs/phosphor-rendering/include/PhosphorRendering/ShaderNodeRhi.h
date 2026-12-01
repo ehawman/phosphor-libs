@@ -240,6 +240,11 @@ public:
     /// hide leg); kwin-effect parity is handled directly via setUniform
     /// on the kwin path.
     void setIsReversed(bool reverse);
+    /// Per-leg random seed in [0, 1). Forward through to
+    /// BaseUniforms::iLegSeed at offset 664. SurfaceAnimator draws a fresh
+    /// value when a leg starts. The kwin-effect pushes its own twin via
+    /// setUniform on the kwin path.
+    void setLegSeed(float seed);
 
     // ── Custom Parameters (indexed API) ────────────────────────────────
     void setCustomParams(int index, const QVector4D& params);
@@ -836,6 +841,7 @@ private:
     float m_timeDelta = 0.0f;
     int m_frame = 0;
     bool m_isReversed = false;
+    float m_legSeed = 0.0f;
     float m_timeHi = 0.0f; // Cached iTimeHi for wrap-offset change detection
     float m_width = 0.0f;
     float m_height = 0.0f;

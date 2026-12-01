@@ -7,6 +7,7 @@
 // declaration through a sibling translation unit in the same blob, so the
 // missing include only breaks a non-unity configure — which is what a packager
 // or a -DCMAKE_UNITY_BUILD=OFF developer build uses.
+#include <PhosphorAnimation/AnimationShaderContract.h>
 #include <PhosphorAnimation/AnimationShaderItemConfig.h>
 #include <PhosphorAnimation/AnimationShaderRegistry.h>
 #include <PhosphorAnimation/MotionSpec.h>
@@ -818,6 +819,9 @@ void SurfaceAnimator::Private::runLeg(PhosphorLayer::Surface* surface, QQuickIte
                 // versa) on the same shader item, so re-push every
                 // leg start.
                 reusedShaderItem->setIsReversed(!isShowLeg);
+                // A reused item starts a new leg, so it gets a new
+                // iLegSeed like a fresh attach does.
+                reusedShaderItem->setLegSeed(PhosphorAnimationShaders::AnimationShaderContract::drawLegSeed());
                 // Re-translate parameter overrides — shaderParameters
                 // can differ between legs (per-event customisation).
                 const QVariantMap translated =

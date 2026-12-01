@@ -586,6 +586,7 @@ void ShaderEffect::syncBasePropertiesToNode(ShaderNodeRhi* node)
     node->setTimeDelta(static_cast<float>(m_iTimeDelta));
     node->setFrame(m_iFrame);
     node->setIsReversed(m_isReversed);
+    node->setLegSeed(static_cast<float>(m_legSeed));
     // iResolution unit semantics — controlled by the installed uniform
     // extension's `requiresPhysicalResolution()`:
     //

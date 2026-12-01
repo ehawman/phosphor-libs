@@ -102,10 +102,18 @@ struct alignas(16) BaseUniforms
     // branch on it. Carved out of the trailing std140 pad so total
     // struct size stays 672 bytes.
     int iIsReversed; // offset 660
+
+    // Per-leg random seed in [0, 1). The host draws a fresh value when a leg
+    // starts and holds it for the whole leg, so a pack that offsets a hash by
+    // it gets a new pattern on every play and a stable one within a play.
+    // SurfaceAnimator draws it on the daemon, and the kwin-effect pushes its
+    // default-block twin. Overlay and pointer hosts leave it 0. Carved out of
+    // the trailing std140 pad, like iIsReversed, so the struct stays 672 bytes.
+    float iLegSeed; // offset 664
     // Ditto: trailing pad zeroed by value-init (BaseUniformProfile's `m_u = {}`)
     // and covered by K_SCENE_HEADER. See the expanded `_pad_after_audioSpectrum`
     // comment above for the full std140 / upload-region rationale.
-    int _pad_after_iIsReversed[2]; // std140 struct alignment, total 672 bytes
+    int _pad_after_iLegSeed; // offset 668, std140 struct alignment, total 672 bytes
 };
 
 static_assert(sizeof(BaseUniforms) == 672, "BaseUniforms must be exactly 672 bytes");
@@ -165,6 +173,8 @@ static_assert(offsetof(BaseUniforms, iTimeHi) == 656,
               "BaseUniforms::iTimeHi must remain at std140 offset 656 (animation UBO contract)");
 static_assert(offsetof(BaseUniforms, iIsReversed) == 660,
               "BaseUniforms::iIsReversed must remain at std140 offset 660 (animation UBO contract)");
+static_assert(offsetof(BaseUniforms, iLegSeed) == 664,
+              "BaseUniforms::iLegSeed must remain at std140 offset 664 (animation UBO contract)");
 
 /// UBO region offsets and sizes for partial updates (reduces GPU bandwidth).
 namespace UboRegions {
@@ -196,7 +206,7 @@ constexpr size_t K_APP_FIELDS_SIZE = sizeof(int) * 2;
 // Scene header: iResolution through end of struct.
 // Covers iResolution, appFields, iMouse, iDate, customParams, customColors,
 // iChannelResolution, iAudioSpectrumSize, iFlipBufferY, iTextureResolution,
-// iTimeHi, iIsReversed, and the trailing std140 pad. Sized to the
+// iTimeHi, iIsReversed, iLegSeed, and the trailing std140 pad. Sized to the
 // remainder of BaseUniforms so any field added at or after offset 80
 // (iResolution) is automatically covered by m_sceneDataDirty's upload
 // path without needing a per-field dirty flag.
@@ -240,10 +250,10 @@ constexpr size_t K_TIME_HI_SIZE = sizeof(float);
 // meant to defend against it stops being one and fires, so it is kept below
 // as a companion rather than removed. The trailing-field form is the primary
 // because it stays meaningful whatever K_SCENE_HEADER_SIZE is written as.
-static_assert(offsetof(BaseUniforms, _pad_after_iIsReversed) + sizeof(BaseUniforms::_pad_after_iIsReversed)
+static_assert(offsetof(BaseUniforms, _pad_after_iLegSeed) + sizeof(BaseUniforms::_pad_after_iLegSeed)
                   <= K_SCENE_HEADER_OFFSET + K_SCENE_HEADER_SIZE,
-              "K_SCENE_HEADER must cover the trailing _pad_after_iIsReversed bytes — "
-              "narrowing K_SCENE_HEADER_SIZE leaves the iIsReversed gap unmapped");
+              "K_SCENE_HEADER must cover the trailing _pad_after_iLegSeed bytes, because "
+              "narrowing K_SCENE_HEADER_SIZE leaves the iIsReversed / iLegSeed gap unmapped");
 static_assert(K_SCENE_HEADER_OFFSET + K_SCENE_HEADER_SIZE == sizeof(BaseUniforms),
               "K_SCENE_HEADER must reach end-of-BaseUniforms — defensive companion to "
               "the trailing-field assert above");
