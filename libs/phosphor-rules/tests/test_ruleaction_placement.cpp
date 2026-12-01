@@ -385,6 +385,29 @@ private Q_SLOTS:
         QVERIFY(RuleAction::fromJson(paddedMax).has_value());
     }
 
+    void testSnapToZone_enforceGeometry()
+    {
+        QJsonObject obj;
+        obj.insert(QLatin1String("type"), QString(ActionType::SnapToZone));
+        obj.insert(QString(ActionParam::Zones), QJsonArray{1});
+        obj.insert(QString(ActionParam::EnforceGeometry), true);
+        const auto parsed = RuleAction::fromJson(obj);
+        QVERIFY(parsed.has_value());
+        QCOMPARE(parsed->toJson().value(QString(ActionParam::EnforceGeometry)).toBool(), true);
+        QVERIFY(RuleAction::fromJson(parsed->toJson()).has_value());
+
+        obj.insert(QString(ActionParam::EnforceGeometry), false);
+        const auto parsedFalse = RuleAction::fromJson(obj);
+        QVERIFY(parsedFalse.has_value());
+        QCOMPARE(parsedFalse->toJson().value(QString(ActionParam::EnforceGeometry)).toBool(), false);
+
+        // Non-boolean values must be rejected.
+        obj.insert(QString(ActionParam::EnforceGeometry), QStringLiteral("true"));
+        QVERIFY(!RuleAction::fromJson(obj).has_value());
+        obj.insert(QString(ActionParam::EnforceGeometry), 1);
+        QVERIFY(!RuleAction::fromJson(obj).has_value());
+    }
+
     void testRule_workspaceAndDesktopRoutesCoexist()
     {
         // ActionSlots.h states that a cascade may legitimately carry BOTH a
