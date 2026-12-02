@@ -32,7 +32,7 @@ A maintainer reviews each pull request and merges it when all its checks pass.
 
 The header of each file gives its license. A file that cannot hold a header, such as a JSON file, gets its license
 from `REUSE.toml` where the repository has one. When this table and a file disagree, the file is correct. The license
-texts are in `COPYING.LESSER`.
+texts are in `LICENSES/`.
 
 - A change to a file is under the license of that file.
 - A new file gets the license of the part that it goes into. When a part has two licenses, use the license of the
