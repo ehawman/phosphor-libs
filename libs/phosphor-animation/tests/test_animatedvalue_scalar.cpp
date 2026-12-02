@@ -52,6 +52,16 @@ MotionSpec<qreal> makeSpec(TestClock* clock, std::shared_ptr<const PhosphorAnima
     return spec;
 }
 
+std::shared_ptr<Easing> linearEasing()
+{
+    auto easing = std::make_shared<Easing>();
+    easing->x1 = 0.0;
+    easing->y1 = 0.0;
+    easing->x2 = 1.0;
+    easing->y2 = 1.0;
+    return easing;
+}
+
 } // namespace
 
 class TestAnimatedValueScalar : public QObject
@@ -523,6 +533,131 @@ private Q_SLOTS:
         QVERIFY(!v.isAnimating());
         QVERIFY(v.isComplete());
         QCOMPARE(v.value(), mid);
+    }
+
+    // ─── Retarget — time base of the new segment ───
+
+    void testRetargetEveryFrameKeepsMovingSpring()
+    {
+        // A wheel sends one event about each frame, and each event retargets.
+        // Each advance() after a retarget must move the value toward the
+        // target. A retarget that reset the start time made each advance() a
+        // latch tick, and the value stayed at its start until the events stopped.
+        TestClock clock;
+        AnimatedValue<qreal> v;
+        v.start(0.0, 3.0, makeSpec(&clock, std::make_shared<Spring>(26.0, 1.0), 150.0));
+        v.advance();
+        qreal target = 3.0;
+        for (int frame = 0; frame < 62; ++frame) {
+            const qreal before = v.value();
+            clock.advanceMs(8.0);
+            target += 3.0;
+            QVERIFY(v.retarget(target, RetargetPolicy::PreserveVelocity));
+            clock.advanceMs(8.0);
+            v.advance();
+            QVERIFY2(v.value() > before, qPrintable(QStringLiteral("frame %1 did not move").arg(frame)));
+        }
+        // A critically damped spring follows a steady ramp at a fixed lag:
+        // 2 / omega seconds, 77 ms here, which is about 15 rows at 187.5 rows/s.
+        QVERIFY2(v.value() > target - 20.0, qPrintable(QString::number(v.value())));
+        // The motion still ends at the last target.
+        for (int i = 0; i < 200 && v.isAnimating(); ++i) {
+            clock.advanceMs(16.0);
+            v.advance();
+        }
+        QVERIFY(v.isComplete());
+        QCOMPARE(v.value(), target);
+    }
+
+    void testRetargetEveryFrameKeepsMovingCurve()
+    {
+        TestClock clock;
+        AnimatedValue<qreal> v;
+        v.start(0.0, 3.0, makeSpec(&clock, linearEasing(), 150.0));
+        v.advance();
+        qreal target = 3.0;
+        for (int frame = 0; frame < 62; ++frame) {
+            const qreal before = v.value();
+            clock.advanceMs(8.0);
+            target += 3.0;
+            QVERIFY(v.retarget(target, RetargetPolicy::PreserveVelocity));
+            clock.advanceMs(8.0);
+            v.advance();
+            // The segment started at the last tick, 16 ms back: a linear curve
+            // covers 16/150 of what remains.
+            QVERIFY(qAbs(v.value() - (before + (target - before) * 16.0 / 150.0)) < 1.0e-4);
+        }
+    }
+
+    void testRetargetToSameTargetKeepsSpringTrajectory()
+    {
+        // A spring is a linear system, and PreserveVelocity carries its world
+        // velocity. A retarget to the target that the spring already has must
+        // leave its motion as it was: the same value at each later tick.
+        TestClock clockA;
+        TestClock clockB;
+        AnimatedValue<qreal> a;
+        AnimatedValue<qreal> b;
+        const auto spring = std::make_shared<Spring>(Spring::snappy());
+        a.start(0.0, 100.0, makeSpec(&clockA, spring, 500.0));
+        b.start(0.0, 100.0, makeSpec(&clockB, spring, 500.0));
+        a.advance();
+        b.advance();
+        for (int i = 0; i < 4; ++i) {
+            clockA.advanceMs(16.0);
+            clockB.advanceMs(16.0);
+            a.advance();
+            b.advance();
+        }
+        clockB.advanceMs(5.0);
+        QVERIFY(b.retarget(100.0, RetargetPolicy::PreserveVelocity));
+        clockB.advanceMs(11.0);
+        clockA.advanceMs(16.0);
+        for (int i = 0; i < 10; ++i) {
+            a.advance();
+            b.advance();
+            QVERIFY2(qAbs(a.value() - b.value()) < 1.0e-6,
+                     qPrintable(QStringLiteral("tick %1: %2 vs %3").arg(i).arg(a.value()).arg(b.value())));
+            clockA.advanceMs(16.0);
+            clockB.advanceMs(16.0);
+        }
+    }
+
+    void testRetargetAfterStallStartsNow()
+    {
+        // After no tick for longer than the step cap, the segment starts at the
+        // retarget. From the old tick it would end on the next advance(): a
+        // snap to the new target.
+        TestClock clock;
+        AnimatedValue<qreal> v;
+        v.start(0.0, 100.0, makeSpec(&clock, linearEasing(), 150.0));
+        v.advance();
+        clock.advanceMs(16.0);
+        v.advance();
+        const qreal before = v.value();
+        clock.advanceMs(500.0);
+        QVERIFY(v.retarget(200.0, RetargetPolicy::PreserveVelocity));
+        clock.advanceMs(15.0);
+        v.advance();
+        QVERIFY(v.isAnimating());
+        QVERIFY(qAbs(v.value() - (before + (200.0 - before) * 15.0 / 150.0)) < 1.0e-4);
+    }
+
+    void testRetargetBeforeFirstTickStillLatches()
+    {
+        // With no tick yet there is no time to start from: the next advance()
+        // latches, as after start().
+        TestClock clock;
+        AnimatedValue<qreal> v;
+        v.start(0.0, 100.0, makeSpec(&clock, linearEasing(), 150.0));
+        clock.advanceMs(16.0);
+        QVERIFY(v.retarget(200.0, RetargetPolicy::PreserveVelocity));
+        clock.advanceMs(16.0);
+        v.advance();
+        QCOMPARE(v.value(), 0.0);
+        clock.advanceMs(15.0);
+        v.advance();
+        QVERIFY(qAbs(v.value() - 20.0) < 1.0e-4);
     }
 
     // ─── Swept range (scalar) ───

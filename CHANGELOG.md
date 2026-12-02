@@ -70,6 +70,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ### Fixed
 
+- phosphor-animation: `AnimatedValue::retarget()` starts the new segment at the last tick, so the next `advance()`
+  moves the value. Before, `retarget()` reset the start time, and that `advance()` only latched it. A value that a
+  caller retargets each frame, such as a scroll under a mouse wheel, did not move until the retargets stopped.
+  After no tick for more than 100 ms, the new segment starts at the retarget.
 - The phosphor-screens libraries use CMake's own run path in the build tree, not their installed `$ORIGIN` one, so
   their tests and the tests that load them also run in an app whose libraries build in separate directories.
 

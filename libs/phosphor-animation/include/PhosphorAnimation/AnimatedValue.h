@@ -101,6 +101,8 @@ public:
 
     /// Redirect in-flight animation to a new target. Returns false on
     /// rejection (no stored spec) or degenerate target (complete-in-place).
+    /// The new segment starts at the last tick, so the next advance() moves
+    /// the value (see anchorRetargetedSegment()).
     bool retarget(T newTo, RetargetPolicy policy)
     {
         if (!m_spec.clock) {
@@ -111,6 +113,10 @@ public:
             qCWarning(lcAnimatedValue) << "retarget() rejected: non-finite newTo";
             return false;
         }
+
+        // Read before anything below changes the state: the time base of the
+        // new segment depends on whether a segment is in flight.
+        const bool inFlight = m_isAnimating && m_lastTickTime.has_value();
 
         const T newFrom = m_current;
         // Check the FROM endpoint too, not just newTo. `m_current` is the live
@@ -177,8 +183,7 @@ public:
         m_state.velocity = newVelocity;
         m_state.time = 0.0;
         m_state.startValue = 0.0;
-        m_startTime.reset();
-        m_lastTickTime.reset();
+        anchorRetargetedSegment(inFlight);
 
         if (qFuzzyIsNull(newDistance)) {
             m_current = m_to;
@@ -439,6 +444,10 @@ public:
 private:
     static constexpr std::chrono::seconds kSafetyCap{60};
     static constexpr int kOvershootSamples = 50;
+    // The oldest last tick that a retargeted segment starts from: the step cap of
+    // a stateful curve, past which advance() treats the gap as a stall.
+    static constexpr auto kMaxRetargetAnchorAge = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(Limits::MaxShaderTimeDeltaSeconds));
 
     T lerpStateValue() const
     {
@@ -456,6 +465,38 @@ private:
             return detail::lerpColorOkLab(m_from, m_to, progress);
         } else {
             return Interpolate<T>::lerp(m_from, m_to, progress);
+        }
+    }
+
+    /// Set the time base of the segment that retarget() just made.
+    ///
+    /// m_current, the new segment's origin, is the value at the last tick, so
+    /// the segment starts at that tick. The next advance() then moves the value
+    /// by the time since that tick, as it does for a segment with no retarget.
+    /// Resetting the times instead made that advance() a latch tick, which does
+    /// not move the value. A caller that retargets once each frame (a wheel,
+    /// a held key) then froze the value until the retargets stopped.
+    ///
+    /// The last tick is the origin only while it is recent. After a stall (no
+    /// tick for more than the integrator's step cap) or a clock that went back,
+    /// the segment starts now: from the last tick it would land at or past its
+    /// end on the next advance(), a snap to the new target. With no tick since
+    /// start() or after the motion ended, the next advance() latches as after
+    /// start().
+    void anchorRetargetedSegment(bool inFlight)
+    {
+        if (!inFlight) {
+            m_startTime.reset();
+            m_lastTickTime.reset();
+            return;
+        }
+        const auto now = m_spec.clock->now();
+        const auto sinceTick = now - *m_lastTickTime;
+        if (sinceTick >= std::chrono::nanoseconds::zero() && sinceTick <= kMaxRetargetAnchorAge) {
+            m_startTime = m_lastTickTime;
+        } else {
+            m_startTime = now;
+            m_lastTickTime = now;
         }
     }
 
