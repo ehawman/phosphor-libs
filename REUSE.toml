@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 Phosphor Works Team
+# SPDX-License-Identifier: CC0-1.0
+#
+# Licenses for files that cannot carry an SPDX header, and for the Wayland
+# protocol files of other projects, which keep their own license.
+
+version = 1
+
+[[annotations]]
+path = [".claude/settings.json", ".gitignore", "CMakePresets.json", "flake.lock"]
+SPDX-FileCopyrightText = "2026 Phosphor Works Team"
+SPDX-License-Identifier = "CC0-1.0"
+
+# JSON has no comment syntax: the schemas and the metadata of the QPA plugin.
+[[annotations]]
+path = ["data/schemas/*.json", "libs/phosphor-wayland/src/qpa/phosphorwayland.json"]
+SPDX-FileCopyrightText = "2026 Phosphor Works Team"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# The fixtures name their license in a "_comment" string, which REUSE does
+# not read as a tag.
+[[annotations]]
+path = ["libs/phosphor-layer/tests/two-screens.json", "libs/phosphor-screens/tests/two-screens.json"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Phosphor Works Team"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# The Wayland protocols, unchanged from their projects. The <copyright>
+# element of each file has its holders and its license text.
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-background-effect-v1.xml"
+SPDX-FileCopyrightText = ["2015 Martin Gräßlin", "2015 Marco Martin", "2020 Vlad Zahorodnii", "2024 Xaver Hugl"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-data-control-v1.xml"
+SPDX-FileCopyrightText = ["2018 Simon Ser", "2019 Ivan Molodetskikh", "2024 Neal Gompa"]
+SPDX-License-Identifier = "HPND-sell-variant"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-idle-notify-v1.xml"
+SPDX-FileCopyrightText = ["2015 Martin Gräßlin", "2022 Simon Ser"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/ext-session-lock-v1.xml"
+SPDX-FileCopyrightText = ["2021 Isaac Freund"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/single-pixel-buffer-v1.xml"
+SPDX-FileCopyrightText = ["2022 Simon Ser"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/wlr-data-control-unstable-v1.xml"
+SPDX-FileCopyrightText = ["2018 Simon Ser", "2019 Ivan Molodetskikh"]
+SPDX-License-Identifier = "HPND-sell-variant"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/wlr-foreign-toplevel-management-unstable-v1.xml"
+SPDX-FileCopyrightText = ["2018 Ilia Bozhinov"]
+SPDX-License-Identifier = "HPND-sell-variant"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/wlr-layer-shell-unstable-v1.xml"
+SPDX-FileCopyrightText = ["2017 Drew DeVault"]
+SPDX-License-Identifier = "HPND-sell-variant"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/xdg-toplevel-drag-v1.xml"
+SPDX-FileCopyrightText = ["2023 David Redondo"]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/phosphor-wayland/protocols/zwp-idle-inhibit-v1.xml"
+SPDX-FileCopyrightText = ["2015 Samsung Electronics Co., Ltd"]
+SPDX-License-Identifier = "MIT"
