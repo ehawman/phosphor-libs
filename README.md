@@ -124,11 +124,9 @@ Qt (`phosphor-channel`).
 
 ## Contributing
 
-Commit messages use [Conventional Commits](https://www.conventionalcommits.org/). The Git hooks in `lefthook.yml`
-come from the [workspace](https://github.com/phosphor-works/workspace) repository. They format the staged files and
-check the commit message. To set up the hooks, run `lefthook install`. The suite conventions are in
-[`claude/conventions.md`](https://github.com/phosphor-works/workspace/blob/main/claude/conventions.md) of the
-workspace repository.
+[CONTRIBUTING.md](CONTRIBUTING.md) tells how to propose a change, which licenses apply, and how to sign off your
+commits. `CLAUDE.md` gives the layout and the rules of this repository. To set up the shared Git hooks, run
+`lefthook install`.
 
 ## License
 
