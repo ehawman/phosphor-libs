@@ -44,8 +44,14 @@ find_dependency(PhosphorRendering)
 
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorAnimationTargets.cmake")
 
-# QML types were consolidated into this library in the Phase 5 merge.
-# Consumers that previously called find_package(PhosphorAnimationQml)
-# should now link against PhosphorAnimation::PhosphorAnimationQml instead.
+# The STATIC QML module org.phosphor.animation: link
+# PhosphorAnimation::PhosphorAnimationQml and its plugin. The plugin also has
+# the name that Qt gave it, which the module's qmldir names as its link target,
+# so qt_import_qml_plugins() links it too. That needs the import directory of
+# the static modules in the program's QT_QML_IMPORT_PATH.
+if(NOT TARGET PhosphorAnimationQmlplugin)
+    add_library(PhosphorAnimationQmlplugin ALIAS PhosphorAnimation::PhosphorAnimationQmlplugin)
+endif()
+set(PhosphorAnimation_STATIC_QML_IMPORT_PATH "@PACKAGE_PHOSPHOR_STATIC_QML_IMPORT_DIR@")
 
 check_required_components(PhosphorAnimation)

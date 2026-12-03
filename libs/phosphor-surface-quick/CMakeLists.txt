@@ -162,7 +162,7 @@ set_target_properties(PhosphorSurfaceQuick PROPERTIES
 )
 
 # ===============================================================================
-# QML Module — org.phosphor.surface (STATIC, in-tree linkable)
+# QML Module — org.phosphor.surface (STATIC)
 # ===============================================================================
 #
 # Re-compiles the item source so qmltyperegistrar sees the QML_NAMED_ELEMENT
@@ -172,8 +172,9 @@ set_target_properties(PhosphorSurfaceQuick PROPERTIES
 # this STATIC module for in-tree QML consumers, and an optional SHARED variant
 # below for the installed QML import path.
 #
-# STATIC modules cannot go into an export set, so
-# PhosphorSurfaceQuick::PhosphorSurfaceQuickQml only resolves inside this tree.
+# The STATIC module and its plugin are installed and exported too
+# (phosphor_install_static_qml_module below), for a program that links an
+# installed phosphor-libs.
 
 qt_add_qml_module(PhosphorSurfaceQuickQml
     URI org.phosphor.surface
@@ -198,6 +199,7 @@ target_include_directories(PhosphorSurfaceQuickQml
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+        $<INSTALL_INTERFACE:${KDE_INSTALL_INCLUDEDIR}>
     PRIVATE
         # The generated <module>_qmltyperegistrations.cpp guards each registered
         # type with `#if __has_include(<SurfaceShaderItem.h>)` using the BARE
@@ -335,6 +337,8 @@ phosphor_install_devel(FILES ${CMAKE_CURRENT_BINARY_DIR}/PhosphorSurfaceQuick/ph
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorSurfaceQuick
 )
 
+phosphor_install_static_qml_module(PhosphorSurfaceQuickQml EXPORT PhosphorSurfaceQuickTargets)
+
 phosphor_install_devel(EXPORT PhosphorSurfaceQuickTargets
     FILE PhosphorSurfaceQuickTargets.cmake
     NAMESPACE PhosphorSurfaceQuick::
@@ -342,10 +346,12 @@ phosphor_install_devel(EXPORT PhosphorSurfaceQuickTargets
 )
 
 include(CMakePackageConfigHelpers)
+phosphor_static_qml_import_dir(PHOSPHOR_STATIC_QML_IMPORT_DIR)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorSurfaceQuickConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorSurfaceQuickConfig.cmake"
     INSTALL_DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorSurfaceQuick
+    PATH_VARS PHOSPHOR_STATIC_QML_IMPORT_DIR
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorSurfaceQuickConfigVersion.cmake"

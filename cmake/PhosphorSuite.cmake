@@ -326,6 +326,106 @@ function(phosphor_install_devel)
     install(${_args})
 endfunction()
 
+# phosphor_install_static_qml_module(<target> EXPORT <set>)
+#
+# A STATIC QML module (qt_add_qml_module(<target> ... STATIC)), so that a
+# program that links an installed tree links the same static plugin as a
+# program that adds the tree. Developer files only, as Qt documents for
+# qt_query_qml_module():
+#
+# - The backing library and the plugin, as archives in the libdir, in the
+#   export set <set>, with the object libraries that Qt links into them (the
+#   resources, and the initializer that imports the plugin). The plugin keeps
+#   the name that Qt gives it, <target>plugin, which the module's qmldir names
+#   as its link target. The package config makes that name an alias of the
+#   exported target, so a direct link and qt_import_qml_plugins() both work.
+# - The qmldir, the type info and the QML files, below the import directory
+#   that phosphor_static_qml_import_dir() gives. Not in Qt's QML directory:
+#   the SHARED variant of the same module goes there where a library installs
+#   one, and a program that loads that directory at run time must find a
+#   plugin that it can load. A consumer that calls qt_import_qml_plugins()
+#   adds the directory to the QT_QML_IMPORT_PATH of its program.
+#
+# The rules are made at the end of the calling directory, after Qt finalized
+# the module. Embedded, they are left out of the default install.
+function(phosphor_install_static_qml_module target)
+    cmake_parse_arguments(arg "" "EXPORT" "" ${ARGN})
+    if(arg_UNPARSED_ARGUMENTS OR NOT arg_EXPORT)
+        message(FATAL_ERROR "phosphor_install_static_qml_module: <target> EXPORT <set>, got: ${ARGN}")
+    endif()
+    get_target_property(_type ${target} TYPE)
+    if(NOT _type STREQUAL "STATIC_LIBRARY")
+        message(FATAL_ERROR "phosphor_install_static_qml_module: ${target} is a ${_type}, not a STATIC QML module")
+    endif()
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _phosphor_install_static_qml_module_now [[${target}]] [[${arg_EXPORT}]])")
+endfunction()
+
+# phosphor_static_qml_import_dir(<var>)
+#
+# The import directory of the installed STATIC QML modules, relative to the
+# install prefix.
+function(phosphor_static_qml_import_dir out)
+    _phosphor_install_dirs()
+    set(${out} "${_phosphor_libdir}/phosphor-libs/qml" PARENT_SCOPE)
+endfunction()
+
+function(_phosphor_install_static_qml_module_now target export)
+    _phosphor_install_dirs()
+    qt_query_qml_module(${target}
+        PLUGIN_TARGET _plugin
+        TARGET_PATH _target_path
+        QMLDIR _qmldir
+        TYPEINFO _typeinfo
+        QML_FILES _qml_files
+        QML_FILES_DEPLOY_PATHS _qml_paths
+        RESOURCES _resources
+        RESOURCES_DEPLOY_PATHS _resource_paths
+    )
+    # The object libraries that Qt links into the backing library and the
+    # plugin. Each is a plain entry of the link interface, beside the
+    # $<TARGET_OBJECTS:...> that carries its objects to the final link.
+    set(_objects)
+    foreach(_owner IN ITEMS ${target} ${_plugin})
+        get_target_property(_links ${_owner} INTERFACE_LINK_LIBRARIES)
+        foreach(_link IN LISTS _links)
+            if(TARGET "${_link}")
+                get_target_property(_link_type "${_link}" TYPE)
+                if(_link_type STREQUAL "OBJECT_LIBRARY")
+                    list(APPEND _objects "${_link}")
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES _objects)
+    phosphor_install_devel(TARGETS ${target} ${_plugin} ${_objects}
+        EXPORT ${export}
+        ARCHIVE DESTINATION ${_phosphor_libdir}
+        OBJECTS DESTINATION ${_phosphor_libdir}/phosphor-libs
+    )
+    phosphor_static_qml_import_dir(_import_dir)
+    set(_module_dir "${_import_dir}/${_target_path}")
+    phosphor_install_devel(FILES "${_qmldir}" "${_typeinfo}" DESTINATION "${_module_dir}")
+    # A QML file or a resource has a deploy path below the module directory,
+    # unless the module gave it a prefix of its own.
+    foreach(_kind IN ITEMS qml resource)
+        if(_kind STREQUAL "qml")
+            set(_files "${_qml_files}")
+            set(_paths "${_qml_paths}")
+        else()
+            set(_files "${_resources}")
+            set(_paths "${_resource_paths}")
+        endif()
+        foreach(_file _path IN ZIP_LISTS _files _paths)
+            if(_path)
+                cmake_path(GET _path PARENT_PATH _subdir)
+                cmake_path(GET _path FILENAME _name)
+                phosphor_install_devel(FILES "${_file}" DESTINATION "${_module_dir}/${_subdir}" RENAME "${_name}")
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
 # phosphor_install_qt_plugin(<target> <plugin type>)
 #
 # A Qt plugin a library ships, such as a Wayland shell integration. Developer

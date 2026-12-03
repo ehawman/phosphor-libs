@@ -34,7 +34,7 @@
 # need 3.25, and so do the CMake packages of Qt 6.12, which check it themselves.
 cmake_minimum_required(VERSION 3.23)
 
-project(PhosphorLibs VERSION 0.1.0 LANGUAGES C CXX)
+project(PhosphorLibs VERSION 0.2.0 LANGUAGES C CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(PHOSPHOR_LIBS_TOP_LEVEL ON)
@@ -248,6 +248,12 @@ add_subdirectory(libs/phosphor-surfaces)    # managed surface lifecycle (engine,
 add_subdirectory(libs/phosphor-overlay)     # per-screen shell-host + slot mechanism (rides on layer/shell-patterns/surfaces/animation/screens)
 add_subdirectory(libs/phosphor-compositor)  # compositor-plugin SDK
 add_subdirectory(libs/phosphor-control) # reusable Qt6/QML/Kirigami settings-app framework (page controllers, registry, chrome)
+
+# A program outside the tree that links the installed STATIC QML modules, built
+# against an install of this build.
+if(PHOSPHOR_LIBS_TESTS)
+    add_subdirectory(tests/static-qml-install)
+endif()
 
 # The example programs in examples/: source for authors of apps and servers,
 # never installed. Not built unless asked for, so CI and the apps that add

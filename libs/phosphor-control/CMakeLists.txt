@@ -80,19 +80,10 @@ find_package(Qt6 ${PHOSPHORCONTROL_QT_MIN} REQUIRED COMPONENTS Core DBus Gui Qml
 
 # phosphor-animation -- PhosphorControlQml links the QML plugin so the
 # chrome's org.phosphor.animation imports resolve for consumers. In the
-# superbuild the target already exists. A standalone configure additionally
-# requires phosphor-animation vendored via add_subdirectory: the installed
-# PhosphorAnimation package exports only the C++ target (the STATIC
-# PhosphorAnimationQml target is never installed/exported), so find_package
-# alone cannot provide it.
+# superbuild the target already exists. A standalone configure finds the
+# installed package, which exports the static QML module and its plugin.
 if(NOT TARGET PhosphorAnimation::PhosphorAnimationQml)
     find_package(PhosphorAnimation CONFIG REQUIRED)
-    # find_package succeeding is not enough — surface the missing QML
-    # target here with a clear message instead of an opaque "Target not
-    # found" later in the configure.
-    if(NOT TARGET PhosphorAnimation::PhosphorAnimationQml)
-        message(FATAL_ERROR "phosphor-control: the installed PhosphorAnimation package exports only the C++ target; vendor phosphor-animation via add_subdirectory for a standalone build")
-    endif()
 endif()
 
 # The shared plugin catalog control modules load through. In-tree the target
@@ -331,7 +322,7 @@ if(PHOSPHOR_CONTROL_BUILD_SHARED)
 endif()
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# QML Module — org.phosphor.control (STATIC, IN-TREE LINKABLE ONLY)
+# QML Module — org.phosphor.control (STATIC)
 #
 # The C++ library above links Qt6::Qml only for the registration macros
 # its headers carry, and avoids Qt6::Quick, so non-QML consumers (e.g.
@@ -342,23 +333,15 @@ endif()
 # .cpp is needed because every exposed type lives in this lib's own
 # headers.
 #
-# IMPORTANT CONSUMPTION NOTE:
-#
-# This QML module is a STATIC archive. The `PhosphorControl::PhosphorControlQml`
-# ALIAS works inside this source tree (when consumed via add_subdirectory).
-# It is NOT installed and NOT added to the `PhosphorControlTargets`
-# export set, so an out-of-tree consumer doing `find_package(PhosphorControl)`
-# + `target_link_libraries(... PhosphorControl::PhosphorControlQml)`
-# will fail at configure time with "Target ... not found".
-#
-# Out-of-tree consumers must either:
-#   * Add this directory as a git submodule and consume via add_subdirectory,
-#     OR
-#   * Configure with -DPHOSPHOR_CONTROL_QML_INSTALL=ON, which builds the
-#     parallel SHARED `PhosphorControlQmlShared` target and installs its
-#     plugin .so + qmldir + qmltypes under
-#     `${KDE_INSTALL_QMLDIR}/org/phosphor/control/` (the same pattern as
-#     phosphor-animation's PHOSPHOR_ANIMATION_QML_INSTALL).
+# This QML module is a STATIC archive. A program links
+# `PhosphorControl::PhosphorControlQml` and its plugin
+# `PhosphorControlQmlplugin`, in this tree or from an installed
+# phosphor-libs: phosphor_install_static_qml_module below installs and
+# exports both. A program that loads the module from Qt's QML directory
+# at run time, without linking it, needs the SHARED variant
+# (-DPHOSPHOR_CONTROL_QML_INSTALL=ON), which installs its plugin .so,
+# qmldir and qmltypes under `${KDE_INSTALL_QMLDIR}/org/phosphor/control/`
+# (the same pattern as phosphor-animation's PHOSPHOR_ANIMATION_QML_INSTALL).
 #
 # The SHARED variant (PhosphorControlQmlShared, further down) is opt-in
 # through PHOSPHOR_CONTROL_QML_INSTALL, off by default because every
@@ -599,6 +582,8 @@ phosphor_install_devel(TARGETS PhosphorControlTest EXPORT PhosphorControlTargets
     LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${KDE_INSTALL_LIBDIR})
 
+phosphor_install_static_qml_module(PhosphorControlQml EXPORT PhosphorControlTargets)
+
 phosphor_install_devel(EXPORT PhosphorControlTargets
     FILE PhosphorControlTargets.cmake
     NAMESPACE PhosphorControl::
@@ -606,10 +591,12 @@ phosphor_install_devel(EXPORT PhosphorControlTargets
 )
 
 include(CMakePackageConfigHelpers)
+phosphor_static_qml_import_dir(PHOSPHOR_STATIC_QML_IMPORT_DIR)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorControlConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorControlConfig.cmake"
     INSTALL_DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorControl
+    PATH_VARS PHOSPHOR_STATIC_QML_IMPORT_DIR
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorControlConfigVersion.cmake"

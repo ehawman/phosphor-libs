@@ -317,8 +317,12 @@ set_target_properties(PhosphorAnimation PROPERTIES
 )
 
 # ===============================================================================
-# QML Module — STATIC (in-tree linkable)
+# QML Module — STATIC
 # ===============================================================================
+#
+# Every app links this module. It is installed and exported too, with its
+# plugin (phosphor_install_static_qml_module below), so a program that links an
+# installed phosphor-libs links the same static plugin.
 
 qt_add_qml_module(PhosphorAnimationQml
     URI org.phosphor.animation
@@ -462,16 +466,20 @@ phosphor_install_devel(EXPORT PhosphorAnimationTargets
 )
 
 include(CMakePackageConfigHelpers)
+phosphor_static_qml_import_dir(PHOSPHOR_STATIC_QML_IMPORT_DIR)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorAnimationConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationConfig.cmake"
     INSTALL_DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorAnimation
+    PATH_VARS PHOSPHOR_STATIC_QML_IMPORT_DIR
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationConfigVersion.cmake"
     VERSION ${PHOSPHORANIMATION_VERSION}
     COMPATIBILITY SameMajorVersion
 )
+phosphor_install_static_qml_module(PhosphorAnimationQml EXPORT PhosphorAnimationTargets)
+
 phosphor_install_devel(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorAnimationConfigVersion.cmake"

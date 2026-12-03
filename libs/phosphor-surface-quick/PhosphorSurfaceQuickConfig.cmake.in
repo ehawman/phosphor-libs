@@ -16,12 +16,25 @@ find_dependency(Qt6 6.10 COMPONENTS Core Gui Qml Quick)
 # profile.
 find_dependency(PhosphorRendering 0.1.0)
 find_dependency(PhosphorSurface 0.1.0)
+# The static QML module links PhosphorShaders and Qt6::GuiPrivate privately,
+# which a static library passes on to the link of the program.
+find_dependency(PhosphorShaders)
+if(NOT TARGET Qt6::GuiPrivate)
+    find_dependency(Qt6GuiPrivate 6.10)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorSurfaceQuickTargets.cmake")
 
-# The org.phosphor.surface QML module is a STATIC target inside the source
-# tree and is not exported. An out-of-tree QML consumer needs the SHARED
-# variant installed (PHOSPHOR_SURFACE_QUICK_QML_INSTALL=ON) on its QML
-# import path instead.
+# The STATIC QML module org.phosphor.surface: link
+# PhosphorSurfaceQuick::PhosphorSurfaceQuickQml and its plugin. The plugin
+# also has the name that Qt gave it, which the module's qmldir names as its
+# link target, so qt_import_qml_plugins() links it too. That needs the import
+# directory of the static modules in the program's QT_QML_IMPORT_PATH. A QML
+# file that a program loads without linking the plugin needs the SHARED
+# variant (PHOSPHOR_SURFACE_QUICK_QML_INSTALL=ON) in Qt's QML directory.
+if(NOT TARGET PhosphorSurfaceQuickQmlplugin)
+    add_library(PhosphorSurfaceQuickQmlplugin ALIAS PhosphorSurfaceQuick::PhosphorSurfaceQuickQmlplugin)
+endif()
+set(PhosphorSurfaceQuick_STATIC_QML_IMPORT_PATH "@PACKAGE_PHOSPHOR_STATIC_QML_IMPORT_DIR@")
 
 check_required_components(PhosphorSurfaceQuick)

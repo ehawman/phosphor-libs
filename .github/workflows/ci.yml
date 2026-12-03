@@ -41,3 +41,13 @@ jobs:
         test "$libs" -gt 0 || { echo "::error::the package installed no libPhosphor*.so"; exit 1; }
         # The one program in bin/. It runs only when it finds its libraries.
         result/bin/phosphor-mcp-ipc --version
+        # The static QML modules, which the Nix packages of the apps link:
+        # the archives, the qmldir and the exported plugin of each.
+        for module in PhosphorAnimation:org/phosphor/animation PhosphorIpc:Phosphor/Ipc \
+                      PhosphorSurfaceQuick:org/phosphor/surface PhosphorControl:org/phosphor/control; do
+          package=${module%%:*}
+          test -e "result/lib/lib${package}Qmlplugin.a" || { echo "::error::the package installed no lib${package}Qmlplugin.a"; exit 1; }
+          test -e "result/lib/phosphor-libs/qml/${module#*:}/qmldir" || { echo "::error::the package installed no qmldir of ${module#*:}"; exit 1; }
+          grep -q "${package}::${package}Qmlplugin" "result/lib/cmake/${package}/${package}Targets.cmake" \
+            || { echo "::error::${package}Targets.cmake exports no ${package}Qmlplugin"; exit 1; }
+        done

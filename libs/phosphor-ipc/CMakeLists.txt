@@ -220,7 +220,9 @@ set_target_properties(PhosphorIpcCli PROPERTIES
 # (the namespaced alias declared below) and the unnamespaced
 # PhosphorIpcQmlplugin target that qt_add_qml_module creates to get
 # the type registered in their QQmlEngine. Mirrors the PhosphorTheme
-# / PhosphorThemeQml split.
+# / PhosphorThemeQml split. Both are installed and exported too
+# (phosphor_install_static_qml_module below), for a program that links
+# an installed phosphor-libs.
 #
 # The module needs QtQml only. Its generated registration code names no
 # QtGui type, and tests/test_phosphor_ipc_qmlmodule.cpp loads it under a
@@ -284,6 +286,7 @@ if(NOT COMMAND phosphor_install_targets)
 endif()
 phosphor_install_targets(TARGETS PhosphorIpc EXPORT PhosphorIpcTargets)
 phosphor_install_targets(TARGETS PhosphorIpcCli EXPORT PhosphorIpcTargets)
+phosphor_install_static_qml_module(PhosphorIpcQml EXPORT PhosphorIpcTargets)
 
 phosphor_install_devel(FILES ${phosphoripc_public_HDRS}
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/PhosphorIpc
@@ -303,10 +306,12 @@ phosphor_install_devel(EXPORT PhosphorIpcTargets
 )
 
 include(CMakePackageConfigHelpers)
+phosphor_static_qml_import_dir(PHOSPHOR_STATIC_QML_IMPORT_DIR)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/PhosphorIpcConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpcConfig.cmake"
     INSTALL_DESTINATION ${KDE_INSTALL_LIBDIR}/cmake/PhosphorIpc
+    PATH_VARS PHOSPHOR_STATIC_QML_IMPORT_DIR
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/PhosphorIpcConfigVersion.cmake"

@@ -54,7 +54,7 @@ An empty `decorationChain` makes the host inert, and the content draws normally.
 | CMake target | Kind | Use |
 |--------------|------|-----|
 | `PhosphorSurfaceQuick::PhosphorSurfaceQuick` | SHARED library | C++ consumers |
-| `PhosphorSurfaceQuickQml` | STATIC QML module, `org.phosphor.surface` 1.0 | QML consumers in this tree. It cannot go into an export set |
+| `PhosphorSurfaceQuick::PhosphorSurfaceQuickQml` and `PhosphorSurfaceQuickQmlplugin` | STATIC QML module, `org.phosphor.surface` 1.0, and its plugin | Programs that link the module, in this tree or from an installed phosphor-libs |
 | `PhosphorSurfaceQuickQmlShared` | SHARED QML plugin | Built and installed only when `PHOSPHOR_SURFACE_QUICK_QML_INSTALL` is on |
 
 ## Dependencies

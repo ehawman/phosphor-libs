@@ -116,8 +116,15 @@ the app reads the two directories with `phosphor_embedded_dirs(LIBDIR <var> LICE
 executables and plugins a run path to the library directory. `PhosphorWayland::registerLayerShellPlugin()` finds the
 plugin directory beside the libraries by itself. Without `PHOSPHOR_EMBED_APP`, the install is the developer install
 of a library repository: the libdir, the headers, the CMake packages and Qt's plugin and QML directories. The functions
-in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_qt_plugin`, `_notice`, `_app_data`) decide this
-for every library, and a new install rule goes through them.
+in `cmake/PhosphorSuite.cmake` (`phosphor_install_targets`, `_devel`, `_static_qml_module`, `_qt_plugin`, `_notice`,
+`_app_data`) decide this for every library, and a new install rule goes through them.
+
+The QML modules `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control` and `Phosphor.Ipc` are
+STATIC. A program links each module and its plugin, for example `PhosphorAnimation::PhosphorAnimationQml` and
+`PhosphorAnimationQmlplugin`. The developer install exports both, so a program that links an installed phosphor-libs
+with `find_package` links the same targets. `qt_import_qml_plugins()` also links the plugins when the program's
+`QT_QML_IMPORT_PATH` holds `<Package>_STATIC_QML_IMPORT_PATH`, the directory of the installed qmldir files
+(`<libdir>/phosphor-libs/qml`). `tests/static-qml-install` checks both ways against an install of the build.
 
 A program built with no Qt sets `PHOSPHOR_LIBS_QT` to `OFF`: the tree then builds only the libraries that do not use
 Qt (`phosphor-channel`).

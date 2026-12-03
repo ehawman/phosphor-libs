@@ -9,13 +9,24 @@ find_dependency(Qt6 @PHOSPHORCONTROL_QT_MIN@ COMPONENTS Core DBus Gui Qml Quick)
 
 # PhosphorControl links PhosphorRegistry PUBLIC (ModuleHost.h exposes its
 # types) and PhosphorConfig PUBLIC (ModuleContext::configBackend hands out its
-# IBackend), so the exported targets reference both. The QML module targets,
-# which link PhosphorAnimation, are not exported.
+# IBackend), so the exported targets reference both. The static QML module
+# links the one of PhosphorAnimation, and its plugin that module's plugin.
 find_dependency(PhosphorRegistry)
 find_dependency(PhosphorConfig)
+find_dependency(PhosphorAnimation)
 
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorControlTargets.cmake")
 # phosphor_add_control_module_metadata(), for building control modules.
 include("${CMAKE_CURRENT_LIST_DIR}/PhosphorControlModule.cmake")
+
+# The STATIC QML module org.phosphor.control: link
+# PhosphorControl::PhosphorControlQml and its plugin. The plugin also has the
+# name that Qt gave it, which the module's qmldir names as its link target, so
+# qt_import_qml_plugins() links it too. That needs the import directory of the
+# static modules in the program's QT_QML_IMPORT_PATH.
+if(NOT TARGET PhosphorControlQmlplugin)
+    add_library(PhosphorControlQmlplugin ALIAS PhosphorControl::PhosphorControlQmlplugin)
+endif()
+set(PhosphorControl_STATIC_QML_IMPORT_PATH "@PACKAGE_PHOSPHOR_STATIC_QML_IMPORT_DIR@")
 
 check_required_components(PhosphorControl)

@@ -35,7 +35,10 @@ build on it. The placement engines are not here. They are in phosphor-engine-lib
   no export macro. `phosphor-screens` has three targets (`PhosphorScreens::Core`, `::Runtime`, `::PhosphorScreens`)
   with their own macros. The namespaces of `phosphor-layout-api`, `phosphor-surface` and `phosphor-pointer` are
   `PhosphorLayout`, `PhosphorSurfaceShaders` and `PhosphorPointerShaders`.
-- QML modules: `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control`, `Phosphor.Ipc`.
+- QML modules: `org.phosphor.animation`, `org.phosphor.surface`, `org.phosphor.control`, `Phosphor.Ipc`. Each is a
+  STATIC module that a program links with its plugin (`<Target>Qmlplugin`). `phosphor_install_static_qml_module()`
+  installs and exports both for a program that links an installed tree (the Nix packages of the apps), and
+  `tests/static-qml-install/` builds such a program against an install of the build.
 - `data/schemas/` holds the JSON schemas of the shared pack contracts. PlasmaZones'
   `tools/validate-json-schemas.py` reads them from the pinned commit.
 

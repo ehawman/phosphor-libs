@@ -10,8 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
+- The developer install exports the STATIC QML modules `org.phosphor.animation`, `org.phosphor.surface`,
+  `org.phosphor.control` and `Phosphor.Ipc`: each backing library and its plugin, with Qt's object libraries, in the
+  export set of its package, and the qmldir, type info and QML files in `<libdir>/phosphor-libs/qml`. A program that
+  links an installed phosphor-libs links `PhosphorAnimation::PhosphorAnimationQml` and `PhosphorAnimationQmlplugin`
+  as a program that adds the tree does. `qt_import_qml_plugins()` links the plugins too, with
+  `<Package>_STATIC_QML_IMPORT_PATH` in the program's `QT_QML_IMPORT_PATH`. `phosphor_install_static_qml_module()` in
+  `cmake/PhosphorSuite.cmake` makes the install rules, and the test `phosphor_libs_static_qml_install` builds a
+  program against an install of the build.
 - phosphor-paths: `appPackagesSubdir()`, `appPackagesDir()` and `appPackagesLockFile()` name the package library
   of an app (`phosphor-works/<app>/packages` in the data roots) and the lock file of its installed packages
   (`packages.lock.json` beside its config). ([workspace#121](https://github.com/phosphor-works/workspace/issues/121))
@@ -84,5 +94,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 
 The first release. It has 32 libraries: `phosphor-animation`, `phosphor-audio`, `phosphor-channel`, `phosphor-compositor`, `phosphor-config`, `phosphor-control`, `phosphor-dbus`, `phosphor-fsloader`, `phosphor-geometry`, `phosphor-identity`, `phosphor-ipc`, `phosphor-layer`, `phosphor-layout-api`, `phosphor-mcp-ipc`, `phosphor-mcp`, `phosphor-overlay`, `phosphor-paths`, `phosphor-pointer`, `phosphor-protocol`, `phosphor-registry`, `phosphor-rendering`, `phosphor-rules`, `phosphor-screens`, `phosphor-scripting`, `phosphor-service-idle`, `phosphor-shaders`, `phosphor-shell-patterns`, `phosphor-shortcuts`, `phosphor-surface-quick`, `phosphor-surface`, `phosphor-surfaces`, `phosphor-wayland`. The tag `v0.1.0` is commit `5f7ce79f`, which PlasmaZones, Lambent and Afterglow pin.
 
-[Unreleased]: https://github.com/phosphor-works/phosphor-libs/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/phosphor-works/phosphor-libs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/phosphor-works/phosphor-libs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/phosphor-works/phosphor-libs/releases/tag/v0.1.0
