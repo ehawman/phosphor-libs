@@ -28,26 +28,29 @@
         if m == null then throw "no project(PhosphorLibs VERSION ...) in CMakeLists.txt" else builtins.head m;
 
       package =
-        pkgs: withTests:
+        pkgs:
         pkgs.callPackage ./nix/package.nix {
-          inherit version withTests;
+          inherit version;
           src = self;
         };
     in
     {
       packages = forAllSystems (pkgs: {
-        phosphor-libs = package pkgs false;
-        default = package pkgs false;
+        phosphor-libs = package pkgs;
+        default = package pkgs;
       });
 
       # `nix flake check` builds every library and runs the whole test suite.
+      # The check is the package: the package runs the tests when it builds.
+      # Then `nix build` installs the build that passed them, and CI builds
+      # it once, not twice.
       checks = forAllSystems (pkgs: {
-        tests = package pkgs true;
+        tests = package pkgs;
       });
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          inputsFrom = [ (package pkgs true) ];
+          inputsFrom = [ (package pkgs) ];
           packages = [
             pkgs.ccache
             pkgs.clang-tools

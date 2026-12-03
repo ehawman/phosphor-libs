@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 #
 # The phosphor-libs package: every library, its headers and its CMake package
-# files, and the program phosphor-mcp-ipc in bin/. `withTests` builds and runs
-# the test suite in the sandbox, which is what the flake's
-# `checks.<system>.tests` does.
+# files, and the program phosphor-mcp-ipc in bin/. The package builds and runs
+# the test suite in the sandbox, and the flake's `checks.<system>.tests` is the
+# same derivation. `withTests = false` builds it with no tests.
 {
   lib,
   stdenv,
@@ -21,7 +21,7 @@
   dbus,
   src,
   version,
-  withTests ? false,
+  withTests ? true,
 }:
 
 let
@@ -64,7 +64,7 @@ let
   );
 in
 stdenv.mkDerivation {
-  pname = if withTests then "phosphor-libs-tests" else "phosphor-libs";
+  pname = "phosphor-libs";
   inherit version src;
 
   nativeBuildInputs = [
