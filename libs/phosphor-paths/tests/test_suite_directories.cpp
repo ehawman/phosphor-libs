@@ -58,6 +58,17 @@ private Q_SLOTS:
         QCOMPARE(PhosphorPaths::appCacheDir(),
                  QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + suffix);
     }
+
+    void packagesSitInTheAppsDataAndTheirLockBesideItsConfig()
+    {
+        QCOMPARE(PhosphorPaths::appPackagesSubdir(), QStringLiteral("phosphor-works/pathstest/packages"));
+        QCOMPARE(PhosphorPaths::appPackagesDir(),
+                 QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                     + QStringLiteral("/phosphor-works/pathstest/packages"));
+        QCOMPARE(PhosphorPaths::appPackagesLockFile(),
+                 QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                     + QStringLiteral("/phosphor-works/pathstest/packages.lock.json"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestSuiteDirectories)

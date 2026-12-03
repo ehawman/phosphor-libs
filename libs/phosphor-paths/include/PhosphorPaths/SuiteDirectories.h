@@ -48,4 +48,17 @@ PHOSPHORPATHS_EXPORT QString appDataDir();
 PHOSPHORPATHS_EXPORT QString appStateDir();
 PHOSPHORPATHS_EXPORT QString appCacheDir();
 
+/// The package library of the application: the packages that it knows of
+/// and loads only when the user turns them on. Relative to the XDG data
+/// roots, `phosphor-works/<app>/packages`, the form QStandardPaths::locateAll
+/// takes: the app's install puts its bundled packages there, and the user's
+/// installed packages are in the writable one.
+PHOSPHORPATHS_EXPORT QString appPackagesSubdir();
+/// The writable package library: `appDataDir()/packages`.
+PHOSPHORPATHS_EXPORT QString appPackagesDir();
+/// The lock file of the packages that the user installed, which only the
+/// package installer writes: `packages.lock.json` in appConfigDir(), beside
+/// the config file.
+PHOSPHORPATHS_EXPORT QString appPackagesLockFile();
+
 } // namespace PhosphorPaths

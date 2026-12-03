@@ -97,4 +97,19 @@ QString appCacheDir()
     return genericLocation(QStandardPaths::GenericCacheLocation, ".cache") + QLatin1Char('/') + appSubdir();
 }
 
+QString appPackagesSubdir()
+{
+    return appSubdir() + QStringLiteral("/packages");
+}
+
+QString appPackagesDir()
+{
+    return appDataDir() + QStringLiteral("/packages");
+}
+
+QString appPackagesLockFile()
+{
+    return appConfigDir() + QStringLiteral("/packages.lock.json");
+}
+
 } // namespace PhosphorPaths

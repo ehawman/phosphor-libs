@@ -29,6 +29,8 @@ It depends on Qt6::Core only.
 | `setAppDirectoryName(name)`, `appDirectoryName()` | `SuiteDirectories.h` | The folder name of the app. Set it one time at the top of `main()`. The process aborts if the name is read before it is set, or if `isValidDirectoryName()` refuses the name |
 | `appSubdir()` | `SuiteDirectories.h` | `phosphor-works/<app>`, relative to any XDG root |
 | `appConfigDir()`, `appDataDir()`, `appStateDir()`, `appCacheDir()` | `SuiteDirectories.h` | The writable config, data, state and cache directories of the app |
+| `appPackagesSubdir()`, `appPackagesDir()` | `SuiteDirectories.h` | The package library of the app: `phosphor-works/<app>/packages` relative to the data roots, and its writable directory |
+| `appPackagesLockFile()` | `SuiteDirectories.h` | `packages.lock.json` beside the config of the app, which the package installer writes |
 | `moveTreeContents(from, to)` | `TreeMove.h` | Moves the files of a tree into a new place, and keeps the files that are already there |
 
 ## Use
