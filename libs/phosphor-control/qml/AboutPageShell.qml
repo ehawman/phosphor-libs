@@ -79,22 +79,12 @@ Kirigami.ScrollablePage {
     title: appName ? qsTr("About %1").arg(appName) : qsTr("About")
 
     ColumnLayout {
-        // Width binding pattern. `root.width - root.leftPadding -
-        // root.rightPadding` looked correct but fought
-        // Kirigami.ScrollablePage's Flickable contentItem sizing: the
-        // Flickable's contentWidth would inflate to children's
-        // implicitWidth (long description / credit labels), while the
-        // explicit width binding stayed at the smaller viewport math
-        // — Layout.fillWidth children then sized to the inflated
-        // implicit width and overflowed the clip boundary. Use the
-        // legacy SettingsFlickable pattern instead: bind to
-        // `parent.width - spacing*2` and centre horizontally so the
-        // column is always strictly narrower than the viewport.
-        // `parent` is null for a one-event-loop window during
-        // ScrollablePage instantiation — guard so the binding doesn't
-        // compute NaN and cascade through children's Layout.fillWidth.
-        width: parent ? parent.width - Kirigami.Units.largeSpacing * 2 : 0
-        anchors.horizontalCenter: parent.horizontalCenter
+        // No width and no horizontal anchors here. Kirigami.ScrollablePage
+        // anchors the left and right edges of each child that is not a
+        // Flickable to its padded content area, when the page completes.
+        // A horizontalCenter anchor on this column makes Qt refuse the
+        // right anchor with the warning "Cannot specify left, right, and
+        // horizontalCenter anchors".
         spacing: Kirigami.Units.largeSpacing
 
         // Critical: the Loader fills the layout's width AND adopts

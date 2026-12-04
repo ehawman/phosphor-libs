@@ -498,10 +498,10 @@ target_compile_definitions(test_module_test_host PRIVATE
     PHOSPHOR_CONTROL_GOOD_ANCHORS="$<TARGET_PROPERTY:phosphor_control_fixture_good,MODULE_ANCHORS_FILE>"
     PHOSPHOR_CONTROL_GOODNEXT_ANCHORS="$<TARGET_PROPERTY:phosphor_control_fixture_goodnext,MODULE_ANCHORS_FILE>")
 
-# ExtensionSlot and ExtensionFrame, through the static org.phosphor.control
-# module the in-tree apps link. They import org.kde.kirigami, and so does
-# PageHost, so those tests need Kirigami's QML module at run time and are left
-# out without it.
+# ExtensionSlot, ExtensionFrame and AboutPageShell, through the static
+# org.phosphor.control module the in-tree apps link. They import
+# org.kde.kirigami, and so does PageHost, so those tests need Kirigami's QML
+# module at run time and are left out without it.
 find_package(KF6Kirigami QUIET)
 if(KF6Kirigami_FOUND)
     phosphorcontrol_add_test(test_extension_slot)
@@ -510,13 +510,16 @@ if(KF6Kirigami_FOUND)
     phosphorcontrol_add_test(test_page_host)
     target_link_libraries(test_page_host PRIVATE
         PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin PhosphorAnimationQmlplugin Qt6::Quick)
+    phosphorcontrol_add_test(test_about_page_shell)
+    target_link_libraries(test_about_page_shell PRIVATE PhosphorControl::PhosphorControlQml PhosphorControlQmlplugin
+                                                    Qt6::Quick)
     # Their shared page controller stub declares Q_OBJECT in a header, which
     # AUTOMOC runs moc on only when the header is one of the target's sources.
     foreach(test test_extension_slot test_page_host)
         target_sources(${test} PRIVATE simple_page.h)
     endforeach()
 else()
-    message(STATUS "phosphor-control: KF6 Kirigami not found, so test_extension_slot and test_page_host are not built")
+    message(STATUS "phosphor-control: KF6 Kirigami not found, so its QML tests are not built")
 endif()
 foreach(test test_module_host test_module_test_host)
     target_compile_definitions(${test} PRIVATE
