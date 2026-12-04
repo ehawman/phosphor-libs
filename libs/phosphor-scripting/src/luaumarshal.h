@@ -31,8 +31,9 @@ inline constexpr int MaxNodes = 1 << 18;
 inline constexpr qsizetype MaxBytes = qsizetype(64) * 1024 * 1024;
 
 /// Push @p v onto the Lua stack. Bool/number/string map to primitives;
-/// QVariantList → array table; QVariantMap → string-keyed table; everything
-/// else (incl. invalid) → nil.
+/// QByteArray → a Luau `buffer` with the same bytes; QVariantList → array
+/// table; QVariantMap → string-keyed table; everything else (incl. invalid)
+/// → nil.
 void pushVariant(lua_State* L, const QVariant& v, int depth = 0);
 
 /// Convert the value at stack index @p idx to a QVariant. Tables become a

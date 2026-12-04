@@ -32,3 +32,4 @@ function(phosphor_scripting_add_test _name)
 endfunction()
 
 phosphor_scripting_add_test(phosphor_scripting_test_watchdog test_watchdog.cpp)
+phosphor_scripting_add_test(phosphor_scripting_test_marshal test_marshal.cpp)

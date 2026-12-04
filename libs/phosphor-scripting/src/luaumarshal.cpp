@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace PhosphorScripting {
 namespace Marshal {
@@ -55,6 +56,16 @@ void pushVariant(lua_State* L, const QVariant& v, int depth)
     case QMetaType::QString: {
         const QByteArray utf8 = v.toString().toUtf8();
         lua_pushlstring(L, utf8.constData(), static_cast<size_t>(utf8.size()));
+        return;
+    }
+    case QMetaType::QByteArray: {
+        // Bytes, not text: a buffer keeps every byte, where a string would
+        // need valid UTF-8 to come back as the same QString.
+        const QByteArray bytes = v.toByteArray();
+        void* data = lua_newbuffer(L, static_cast<size_t>(bytes.size()));
+        if (!bytes.isEmpty()) {
+            std::memcpy(data, bytes.constData(), static_cast<size_t>(bytes.size()));
+        }
         return;
     }
     case QMetaType::QStringList: {
