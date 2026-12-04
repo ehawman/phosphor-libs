@@ -107,6 +107,7 @@ inline constexpr QLatin1StringView Float{"float"};
 /// layout", which lets one rule follow a zone across layouts that number it
 /// differently. Daemon-consumed (placement) on the SnapEngine open path;
 /// supersedes the retired per-layout `Layout::appRules`. Domain Window.
+/// To keep the window in its zone after it opens, use `KeepPlacement`.
 inline constexpr QLatin1StringView SnapToZone{"snapToZone"};
 /// Route a matched window to a specific monitor on open. Carries the canonical
 /// target screen id (`ActionParam::TargetScreenId`, the EDID `Manuf:Model:Serial`
@@ -609,6 +610,17 @@ inline constexpr QLatin1StringView OpenFullscreen{"openFullscreen"};
 /// hands it to the client. Wayland sessions only — on X11 the input filter
 /// chain is not the client delivery path, so the rule is inert there.
 inline constexpr QLatin1StringView ScrollFactor{"scrollFactor"};
+/// Keep a placed window in its placement. Boolean `ActionParam::Value`: true
+/// puts a matched window back into the rect that its engine placed it in when
+/// the window changes its own size or position, or when a maximize that the
+/// engine did not make arrives. The same in every engine mode: the zone of a
+/// snapped window, the tile of an autotiled window and the column of a
+/// scrolling window. It does not undo a move or a resize that the user makes,
+/// and it stops while the window is full screen. False, or no rule, keeps the
+/// default of each mode. EFFECT-consumed (Tag::EffectVerdict, so an
+/// ExcludeAnimations rule cannot cancel it): only the compositor sees the
+/// window's own commits. Domain Window.
+inline constexpr QLatin1StringView KeepPlacement{"keepPlacement"};
 } // namespace ActionType
 
 } // namespace PhosphorRules

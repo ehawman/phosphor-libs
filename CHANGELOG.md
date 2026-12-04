@@ -31,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 - phosphor-paths: `appPackagesSubdir()`, `appPackagesDir()` and `appPackagesLockFile()` name the package library
   of an app (`phosphor-works/<app>/packages` in the data roots) and the lock file of its installed packages
   (`packages.lock.json` beside its config). ([workspace#121](https://github.com/phosphor-works/workspace/issues/121))
+- phosphor-rules: the window action `keepPlacement` (slot `keep-placement`, a bool `value`, tag `EffectVerdict`). A
+  rule with value true keeps a matched window in the rect that its engine placed it in: the zone, the tile or the
+  column. The compositor reads it in every engine mode.
 - phosphor-control: `ConfigPageController`, one generic page controller for a page whose settings are data: a list of
   `ConfigEntry` (anchor, group, key, section) over a `ConfigValueSource`. QML binds each setting by its anchor through
   the `values` map, and reads its type, default, range, choices and description from `meta(anchor)`. The staging

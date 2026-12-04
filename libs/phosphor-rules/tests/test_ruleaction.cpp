@@ -202,6 +202,8 @@ const QList<QLatin1StringView> kWindowDomainTypes = {
     // Effect-consumed scroll-speed multiplier — the input filter rescales
     // axis events for the hovered window (Wayland sessions only).
     ActionType::ScrollFactor,
+    // Effect-consumed placement lock, read in every engine mode.
+    ActionType::KeepPlacement,
     // Per-window tab colours — window-domain, resolved per tab when the
     // daemon builds the indicator model, where they outrank the context trio.
     ActionType::TabColorActive,
@@ -927,7 +929,8 @@ private Q_SLOTS:
         // silently cancelled by any matching ExcludeAnimations rule (which is
         // how the two shipped). Pin both halves for both actions.
         const ActionRegistry& registry = ActionRegistry::instance();
-        for (const QLatin1StringView type : {ActionType::OpenFullscreen, ActionType::ScrollFactor}) {
+        for (const QLatin1StringView type :
+             {ActionType::OpenFullscreen, ActionType::ScrollFactor, ActionType::KeepPlacement}) {
             QVERIFY2(registry.hasTag(QString(type), Tag::EffectVerdict), type.data());
             QVERIFY2(!registry.hasTag(QString(type), Tag::Effect), type.data());
         }

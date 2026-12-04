@@ -139,7 +139,7 @@ QList<ValidationIssue> Rule::validationIssues() const
     //    placement/routing/open/restore slots — the slot-filling
     //    window-domain actions the COMPOSITOR does not consume.
     //  - ExcludeDecorations' slice resolves no other slot, so it mixes freely.
-    // The Tag::EffectVerdict actions (OpenFullscreen, ScrollFactor) are
+    // The Tag::EffectVerdict actions (OpenFullscreen, ScrollFactor, KeepPlacement) are
     // cancelled by NEITHER scoped exclusion: they are delivered to the
     // compositor, so the daemon's placement evaluator never resolves them, and
     // their own effect-side evaluator scopes terminal actions to the blanket

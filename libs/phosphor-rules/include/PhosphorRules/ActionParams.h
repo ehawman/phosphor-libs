@@ -109,10 +109,6 @@ inline constexpr QLatin1StringView Zones{"zones"};
 // layouts where an ordinal would not. Entries union with `Zones`; at least one
 // of the two arrays must carry a valid entry.
 inline constexpr QLatin1StringView ZoneNames{"zoneNames"};
-// SnapToZone geometry-watchdog flag — optional JSON bool (default false). When
-// true, the compositor re-applies the snapped zone rect if the client resizes,
-// moves, or maximizes itself (yielding to fullscreen and manual unsnap/float).
-inline constexpr QLatin1StringView EnforceGeometry{"enforceGeometry"};
 // RouteToScreen target-monitor key — wire is the canonical EDID screen id
 // (`Manuf:Model:Serial`, optionally `/CONNECTOR`-disambiguated, or a virtual
 // screen id), the same form the ScreenId match field and the settings

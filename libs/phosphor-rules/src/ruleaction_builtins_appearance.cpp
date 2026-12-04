@@ -161,6 +161,25 @@ void ActionRegistry::registerBuiltinsAppearance()
         .tags = {QString(Tag::EffectVerdict)},
     });
 
+    // Per-window placement lock. Effect-consumed through the verdict set, as
+    // ScrollFactor is: an ExcludeAnimations rule must not cancel it. A fresh
+    // rule seeds true, because the action exists to turn the lock on.
+    registerAction(ActionDescriptor{
+        .type = QString(ActionType::KeepPlacement),
+        .slotFor = constantSlot(ActionSlot::KeepPlacement),
+        .validate =
+            [](const QJsonObject& p) {
+                return hasBool(p, ActionParam::Value);
+            },
+        .terminal = false,
+        .allowedKeys = {QString(ActionParam::Value)},
+        .domain = ActionDomain::Window,
+        .params = {P{.key = QString(ActionParam::Value), .kind = QStringLiteral("bool"), .defaultDisplay = 1.0}},
+        .category = QStringLiteral("windowManagement"),
+        .displayOrder = 13,
+        .tags = {QString(Tag::EffectVerdict)},
+    });
+
     // ── per-window border / title-bar appearance slots (domain Window) ──
     // One slot per property so independent rules cascade per-property. The
     // effect (resolveWindowAppearance) reads these slots and merges them over

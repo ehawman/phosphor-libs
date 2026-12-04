@@ -379,14 +379,10 @@ void ActionRegistry::registerBuiltinsEngine()
                     }
                     targets += static_cast<int>(arr.size());
                 }
-                if (p.contains(ActionParam::EnforceGeometry) && !p.value(ActionParam::EnforceGeometry).isBool()) {
-                    return false;
-                }
                 return targets > 0;
             },
         .terminal = false,
-        .allowedKeys = {QString(ActionParam::Zones), QString(ActionParam::ZoneNames),
-                        QString(ActionParam::EnforceGeometry)},
+        .allowedKeys = {QString(ActionParam::Zones), QString(ActionParam::ZoneNames)},
         .domain = ActionDomain::Window,
         // Both picker-aware kinds carry an advisory `max` so the settings editor
         // reads the bound from the schema instead of re-typing the constant:
@@ -397,8 +393,7 @@ void ActionRegistry::registerBuiltinsEngine()
                      .max = static_cast<double>(MaxZoneOrdinal)},
                    P{.key = QString(ActionParam::ZoneNames),
                      .kind = QStringLiteral("zoneNames"),
-                     .max = static_cast<double>(MaxZoneNameLength)},
-                   P{.key = QString(ActionParam::EnforceGeometry), .kind = QStringLiteral("bool")}},
+                     .max = static_cast<double>(MaxZoneNameLength)}},
         // No tags: SnapToZone is daemon-placement only (consumed by the SnapEngine
         // open path), not an Effect / Border / Animation / Overlay action.
         .category = QStringLiteral("windowManagement"),

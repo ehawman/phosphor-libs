@@ -385,26 +385,39 @@ private Q_SLOTS:
         QVERIFY(RuleAction::fromJson(paddedMax).has_value());
     }
 
-    void testSnapToZone_enforceGeometry()
+    void testKeepPlacement_boolValueOwnSlot()
     {
+        // KeepPlacement is one bool in its own slot, so a rule can lock a window
+        // whatever placement action put it there, in every engine mode.
+        for (const bool value : {true, false}) {
+            QJsonObject obj;
+            obj.insert(QLatin1String("type"), QString(ActionType::KeepPlacement));
+            obj.insert(QString(ActionParam::Value), value);
+            const auto parsed = RuleAction::fromJson(obj);
+            QVERIFY(parsed.has_value());
+            QCOMPARE(parsed->toJson().value(QString(ActionParam::Value)).toBool(), value);
+            QCOMPARE(ActionRegistry::instance().slotFor(*parsed), QString(ActionSlot::KeepPlacement));
+        }
+        QJsonObject bad;
+        bad.insert(QLatin1String("type"), QString(ActionType::KeepPlacement));
+        QVERIFY(!RuleAction::fromJson(bad).has_value());
+        bad.insert(QString(ActionParam::Value), QStringLiteral("true"));
+        QVERIFY(!RuleAction::fromJson(bad).has_value());
+        bad.insert(QString(ActionParam::Value), 1);
+        QVERIFY(!RuleAction::fromJson(bad).has_value());
+        QVERIFY(ActionRegistry::instance().hasTag(QString(ActionType::KeepPlacement), Tag::EffectVerdict));
+        QVERIFY(!ActionRegistry::instance().hasTag(QString(ActionType::KeepPlacement), Tag::Effect));
+    }
+
+    void testSnapToZone_rejectsEnforceGeometry()
+    {
+        // The placement lock is KeepPlacement, not a SnapToZone key: SnapToZone
+        // places a window in snapping mode only, and the lock applies in every
+        // mode. A SnapToZone payload with the old key is refused.
         QJsonObject obj;
         obj.insert(QLatin1String("type"), QString(ActionType::SnapToZone));
         obj.insert(QString(ActionParam::Zones), QJsonArray{1});
-        obj.insert(QString(ActionParam::EnforceGeometry), true);
-        const auto parsed = RuleAction::fromJson(obj);
-        QVERIFY(parsed.has_value());
-        QCOMPARE(parsed->toJson().value(QString(ActionParam::EnforceGeometry)).toBool(), true);
-        QVERIFY(RuleAction::fromJson(parsed->toJson()).has_value());
-
-        obj.insert(QString(ActionParam::EnforceGeometry), false);
-        const auto parsedFalse = RuleAction::fromJson(obj);
-        QVERIFY(parsedFalse.has_value());
-        QCOMPARE(parsedFalse->toJson().value(QString(ActionParam::EnforceGeometry)).toBool(), false);
-
-        // Non-boolean values must be rejected.
-        obj.insert(QString(ActionParam::EnforceGeometry), QStringLiteral("true"));
-        QVERIFY(!RuleAction::fromJson(obj).has_value());
-        obj.insert(QString(ActionParam::EnforceGeometry), 1);
+        obj.insert(QStringLiteral("enforceGeometry"), true);
         QVERIFY(!RuleAction::fromJson(obj).has_value());
     }
 

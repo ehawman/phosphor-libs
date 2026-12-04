@@ -233,6 +233,9 @@ inline constexpr QLatin1StringView OpenFocused{"open-focused"};
 inline constexpr QLatin1StringView OpenTabGroup{"open-tab-group"};
 inline constexpr QLatin1StringView OpenFullscreen{"open-fullscreen"};
 inline constexpr QLatin1StringView ScrollFactor{"scroll-factor"};
+/// Window-scoped placement-lock slot, filled by `ActionType::KeepPlacement` and
+/// read by the KWin effect in every engine mode.
+inline constexpr QLatin1StringView KeepPlacement{"keep-placement"};
 // Per-context overlay-property slots (one per property so independent rules
 // cascade per-property). Filled by the OverrideOverlay* context actions, read
 // by `LayoutRegistry::resolveContextOverlay`.
